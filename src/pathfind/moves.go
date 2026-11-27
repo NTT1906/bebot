@@ -160,7 +160,7 @@ func GetNeighbors(w WorldView, curr protocol.BlockPos, opts SearchOptions) []Mov
 	}
 
 	// -------------------------------------------------------------------------
-	// 2. Diagonal Walks (with Strict Corner Clearance)
+	// 2. Diagonal Walks (with Outer Corner Clearance)
 	// -------------------------------------------------------------------------
 	if opts.AllowDiagonals {
 		for _, off := range diagonalOffsets {
@@ -169,31 +169,39 @@ func GetNeighbors(w WorldView, curr protocol.BlockPos, opts SearchOptions) []Mov
 			targetDiag := protocol.BlockPos{nx, currY, nz}
 
 			if isStandingPosValid(w, targetDiag) {
-				// Strict Corner Clearance Rule:
-				// To prevent 0.6x0.6 bounding box from clipping corner obstacles,
-				// both intermediate cardinal columns must have passable feet and head!
+				// Corner clearance rule:
+				// An "inner corner squeeze" occurs when BOTH intermediate cardinal columns
+				// are blocked at feet or head level (gap = 0 between diagonally touching blocks).
+				// A player cannot squeeze diagonally between two touching solid blocks.
+				// However, if at least one cardinal column is passable air/water (outer corner),
+				// a real player can smoothly navigate past the corner.
 				cardinalA := protocol.BlockPos{nx, currY, currZ}
 				cardinalB := protocol.BlockPos{currX, currY, nz}
 
-				cardinalAFeet := w.GetBlockType(cardinalA)
-				cardinalAHead := w.GetBlockType(protocol.BlockPos{nx, currY + 1, currZ})
+				cardinalABlocked := !isPassable(w.GetBlockType(cardinalA)) ||
+					!isPassable(w.GetBlockType(protocol.BlockPos{nx, currY + 1, currZ}))
 
-				cardinalBFeet := w.GetBlockType(cardinalB)
-				cardinalBHead := w.GetBlockType(protocol.BlockPos{currX, currY + 1, nz})
+				cardinalBBlocked := !isPassable(w.GetBlockType(cardinalB)) ||
+					!isPassable(w.GetBlockType(protocol.BlockPos{currX, currY + 1, nz}))
 
-				if isPassable(cardinalAFeet) && isPassable(cardinalAHead) &&
-					isPassable(cardinalBFeet) && isPassable(cardinalBHead) {
-					cost := costs.WalkDiagonal
-					if w.GetBlockType(targetDiag) == BlockLiquidWater {
-						cost += costs.WaterPenalty
-					}
-					moves = append(moves, Move{
-						From: curr,
-						To:   targetDiag,
-						Type: MoveWalkDiagonal,
-						Cost: cost,
-					})
+				if cardinalABlocked && cardinalBBlocked {
+					continue // Squeeze between two solid corners: blocked
 				}
+
+				cost := costs.WalkDiagonal
+				if w.GetBlockType(targetDiag) == BlockLiquidWater {
+					cost += costs.WaterPenalty
+				}
+				// Slight penalty when rounding an outer corner obstacle to prefer open lines of sight
+				if cardinalABlocked || cardinalBBlocked {
+					cost += 0.15
+				}
+				moves = append(moves, Move{
+					From: curr,
+					To:   targetDiag,
+					Type: MoveWalkDiagonal,
+					Cost: cost,
+				})
 			}
 		}
 	}

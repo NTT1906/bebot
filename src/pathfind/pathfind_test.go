@@ -114,6 +114,72 @@ func TestPlan_CornerClearance(t *testing.T) {
 	}
 }
 
+// TestPlan_OuterCornerDiagonalAllowed verifies that diagonal moves around an outer corner
+// (only one cardinal obstructed) are allowed.
+func TestPlan_OuterCornerDiagonalAllowed(t *testing.T) {
+	w := newMockWorld()
+	w.setFloor(0, 0, 5, 5, 63)
+
+	// Outer corner layout:
+	// Start at (1, 64, 1), Goal at (2, 64, 2)
+	// Place solid block at only ONE cardinal neighbor: (2, 64, 1)
+	// Other cardinal neighbor (1, 64, 2) remains open air.
+	w.set(2, 64, 1, BlockSolid)
+	w.set(2, 65, 1, BlockSolid)
+
+	opts := DefaultSearchOptions()
+	opts.AllowDiagonals = true
+	neighbors := GetNeighbors(w, protocol.BlockPos{1, 64, 1}, opts)
+	foundDiag := false
+	for _, m := range neighbors {
+		if m.To == (protocol.BlockPos{2, 64, 2}) {
+			foundDiag = true
+			if m.Type != MoveWalkDiagonal {
+				t.Errorf("expected move type MoveWalkDiagonal, got %v", m.Type)
+			}
+			break
+		}
+	}
+	if !foundDiag {
+		t.Fatalf("expected outer corner diagonal move to (2, 64, 2) to be allowed, got: %+v", neighbors)
+	}
+}
+
+// TestPlan_OuterCornerDiagonalWithPit verifies pathfinding when one cardinal has a wall
+// and the other cardinal has an air drop/pit, leaving diagonal as the sole valid passage.
+func TestPlan_OuterCornerDiagonalWithPit(t *testing.T) {
+	w := newMockWorld()
+	// Floor at Y=68 under start (250, 69, -214) and target (251, 69, -215)
+	w.set(250, 68, -214, BlockSolid)
+	w.set(251, 68, -215, BlockSolid)
+
+	// Wall at cardinalA (251, 69, -214)
+	w.set(251, 69, -214, BlockSolid)
+	w.set(251, 70, -214, BlockSolid)
+
+	// Pit at cardinalB (250, 68, -215) - floor is air, feet and head are air
+	// (default mockWorld has BlockAir everywhere not explicitly set)
+
+	start := protocol.BlockPos{250, 69, -214}
+	goal := protocol.BlockPos{251, 69, -215}
+
+	planner := NewPlanner()
+	opts := DefaultSearchOptions()
+	opts.AllowDiagonals = true
+	opts.AllowDrops = false // force horizontal traversal
+
+	res, ok := planner.Plan(w, start, goal, opts)
+	if !ok {
+		t.Fatalf("expected diagonal path around outer corner with pit to be found")
+	}
+	if len(res.Moves) != 1 || res.Moves[0].Type != MoveWalkDiagonal {
+		t.Fatalf("expected 1 MoveWalkDiagonal move, got: %+v", res.Moves)
+	}
+	if res.Moves[0].To != goal {
+		t.Fatalf("expected move to goal %v, got %v", goal, res.Moves[0].To)
+	}
+}
+
 // TestPlan_StepUpElevation tests ascending 1-block elevation steps.
 func TestPlan_StepUpElevation(t *testing.T) {
 	w := newMockWorld()
