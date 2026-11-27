@@ -20,6 +20,8 @@ const (
 	BlockLiquidLava
 	// BlockHazard indicates hazardous blocks (cactus, fire, sweet berry, magma).
 	BlockHazard
+	// BlockClimbable indicates climbable blocks (ladders, vines, scaffolding).
+	BlockClimbable
 )
 
 // WorldView provides read-only voxel querying for pathfinding algorithms.
@@ -35,6 +37,8 @@ const (
 	MoveWalkDiagonal
 	MoveStepUp
 	MoveDropDown
+	MoveClimbUp
+	MoveClimbDown
 )
 
 // String returns human-readable name of the move type.
@@ -48,6 +52,10 @@ func (m MoveType) String() string {
 		return "StepUp"
 	case MoveDropDown:
 		return "DropDown"
+	case MoveClimbUp:
+		return "ClimbUp"
+	case MoveClimbDown:
+		return "ClimbDown"
 	default:
 		return "Unknown"
 	}
@@ -79,6 +87,8 @@ type Weights struct {
 	Drop2        float64 // Falling 2 blocks
 	Drop3        float64 // Falling 3 blocks
 	WaterPenalty float64 // Extra cost for passing through water
+	ClimbUp      float64 // Climbing up ladder, vine, scaffolding, or water pillar
+	ClimbDown    float64 // Climbing down ladder, vine, scaffolding, or water pillar
 	Vertical     float64 // Vertical cost factor in the distance heuristic
 }
 
@@ -92,6 +102,8 @@ func DefaultWeights() Weights {
 		Drop2:        CostDrop2,
 		Drop3:        CostDrop3,
 		WaterPenalty: CostWaterPenalty,
+		ClimbUp:      CostClimbUp,
+		ClimbDown:    CostClimbDown,
 		Vertical:     DefaultVerticalCost,
 	}
 }
@@ -119,6 +131,12 @@ func (w Weights) normalized() Weights {
 	}
 	if w.WaterPenalty <= 0 {
 		w.WaterPenalty = d.WaterPenalty
+	}
+	if w.ClimbUp <= 0 {
+		w.ClimbUp = d.ClimbUp
+	}
+	if w.ClimbDown <= 0 {
+		w.ClimbDown = d.ClimbDown
 	}
 	if w.Vertical <= 0 {
 		w.Vertical = d.Vertical

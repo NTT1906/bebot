@@ -53,6 +53,8 @@ type PathfindingWeights struct {
 	Drop2        float64 `json:"drop_2" toml:"drop-2"`
 	Drop3        float64 `json:"drop_3" toml:"drop-3"`
 	WaterPenalty float64 `json:"water_penalty" toml:"water-penalty"`
+	ClimbUp      float64 `json:"climb_up" toml:"climb-up"`
+	ClimbDown    float64 `json:"climb_down" toml:"climb-down"`
 	Vertical     float64 `json:"vertical" toml:"vertical"`
 }
 
@@ -66,6 +68,8 @@ func DefaultPathfindingWeights() PathfindingWeights {
 		Drop2:        1.60,
 		Drop3:        2.20,
 		WaterPenalty: 0.20,
+		ClimbUp:      1.20,
+		ClimbDown:    1.00,
 		Vertical:     1.20,
 	}
 }
@@ -93,6 +97,12 @@ func (w PathfindingWeights) Sanitized() PathfindingWeights {
 	}
 	if w.WaterPenalty <= 0 {
 		w.WaterPenalty = d.WaterPenalty
+	}
+	if w.ClimbUp <= 0 {
+		w.ClimbUp = d.ClimbUp
+	}
+	if w.ClimbDown <= 0 {
+		w.ClimbDown = d.ClimbDown
 	}
 	if w.Vertical <= 0 {
 		w.Vertical = d.Vertical

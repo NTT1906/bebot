@@ -50,7 +50,7 @@ func isPassThroughBlock(name string) bool {
 		"air", "torch", "flower", "tulip", "daisy", "rose", "dandelion", "orchid",
 		"allium", "bluet", "poppy", "sunflower", "lilac", "peony", "grass", "fern",
 		"sapling", "mushroom", "rail", "redstone_wire", "lever", "button",
-		"tripwire", "pressure_plate", "vine", "wheat", "carrots", "potatoes",
+		"tripwire", "pressure_plate", "wheat", "carrots", "potatoes",
 		"beetroots", "sugar_cane", "kelp", "seagrass",
 	}
 	for _, kw := range passThroughKeywords {
@@ -59,6 +59,61 @@ func isPassThroughBlock(name string) bool {
 		}
 	}
 	return false
+}
+
+// isClimbableBlock returns true for blocks that can be climbed vertically (ladders, vines, scaffolding).
+func isClimbableBlock(name string) bool {
+	return strings.Contains(name, "ladder") ||
+		strings.Contains(name, "scaffolding") ||
+		strings.Contains(name, "vine")
+}
+
+type climbCategory uint8
+
+const (
+	climbNone climbCategory = iota
+	climbLadderOrVine
+	climbScaffolding
+	climbWater
+)
+
+// getClimbCategoryLocked determines the specific climbing mechanics for a given block position.
+// Requires b.mu to be held.
+func (b *Bot) getClimbCategoryLocked(pos protocol.BlockPos) climbCategory {
+	bt := b.getBlockTypeLocked(pos)
+	if bt == pathfind.BlockLiquidWater {
+		return climbWater
+	}
+	if bt != pathfind.BlockClimbable {
+		return climbNone
+	}
+
+	// Resolve block name for precise mechanics
+	var rid uint32
+	var found bool
+	if b.blockRuntimeIDs != nil {
+		rid, found = b.blockRuntimeIDs[pos]
+	}
+	if !found && b.chunkCache != nil && b.chunkCache.IsEnabled() {
+		rid, found = b.chunkCache.BlockAt(pos)
+	}
+	if found && b.blockRegistry != nil {
+		if name, ok := b.blockRegistry.ResolveName(rid); ok {
+			lower := strings.ToLower(name)
+			if strings.Contains(lower, "water") {
+				return climbWater
+			}
+			if strings.Contains(lower, "scaffolding") {
+				return climbScaffolding
+			}
+			if strings.Contains(lower, "ladder") || strings.Contains(lower, "vine") {
+				return climbLadderOrVine
+			}
+		}
+	}
+
+	// Default fallback for BlockClimbable
+	return climbLadderOrVine
 }
 
 // GetBlockType resolves the spatial navigation BlockType for a world coordinate.
@@ -121,6 +176,9 @@ func (b *Bot) getBlockTypeLocked(pos protocol.BlockPos) pathfind.BlockType {
 				strings.Contains(lower, "wither_rose") {
 				return pathfind.BlockHazard
 			}
+			if isClimbableBlock(lower) {
+				return pathfind.BlockClimbable
+			}
 			if isPassThroughBlock(lower) {
 				return pathfind.BlockAir
 			}
@@ -181,19 +239,19 @@ func (w *BotWorldView) FindGoalNode(target protocol.BlockPos) protocol.BlockPos 
 }
 
 // isStandingNode checks if a coordinate satisfies standing criteria:
-// non-solid feet and head, solid floor (or floating in water).
+// non-solid feet and head, solid floor (or floating in water / clinging to climbable).
 func (w *BotWorldView) isStandingNode(feet protocol.BlockPos) bool {
 	footType := w.GetBlockType(feet)
-	if footType != pathfind.BlockAir && footType != pathfind.BlockLiquidWater {
+	if footType != pathfind.BlockAir && footType != pathfind.BlockLiquidWater && footType != pathfind.BlockClimbable {
 		return false
 	}
 	headType := w.GetBlockType(protocol.BlockPos{feet.X(), feet.Y() + 1, feet.Z()})
-	if headType != pathfind.BlockAir && headType != pathfind.BlockLiquidWater {
+	if headType != pathfind.BlockAir && headType != pathfind.BlockLiquidWater && headType != pathfind.BlockClimbable {
 		return false
 	}
-	if footType == pathfind.BlockLiquidWater {
-		return true // Swimming / floating in water of any depth
+	if footType == pathfind.BlockLiquidWater || footType == pathfind.BlockClimbable {
+		return true // Swimming / floating in water or clinging to ladder/scaffolding/vine
 	}
 	floorType := w.GetBlockType(protocol.BlockPos{feet.X(), feet.Y() - 1, feet.Z()})
-	return floorType == pathfind.BlockSolid
+	return floorType == pathfind.BlockSolid || floorType == pathfind.BlockClimbable
 }

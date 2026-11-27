@@ -225,8 +225,18 @@ func formatFeetDebugMap(wv pathfind.WorldView, botFeet protocol.BlockPos, target
 				sb.WriteByte('=')
 			} else if target != (protocol.BlockPos{}) && pos.X() == target.X() && pos.Z() == target.Z() {
 				sb.WriteByte('+')
-			} else if wv != nil && wv.GetBlockType(pos) == pathfind.BlockAir {
-				sb.WriteByte('o')
+			} else if wv != nil {
+				bt := wv.GetBlockType(pos)
+				switch bt {
+				case pathfind.BlockAir:
+					sb.WriteByte('o')
+				case pathfind.BlockClimbable:
+					sb.WriteByte('H')
+				case pathfind.BlockLiquidWater:
+					sb.WriteByte('~')
+				default:
+					sb.WriteByte('x')
+				}
 			} else {
 				sb.WriteByte('x')
 			}
@@ -302,8 +312,37 @@ func (b *Bot) pathFollowTick(c *minecraft.Conn) (jump bool, replyMsg string) {
 	hDist := float32(math.Sqrt(float64(dx*dx + dz*dz)))
 	vDist := float32(math.Abs(float64(dy)))
 
-	// Check if waypoint reached: horizontal < 0.45 blocks and vertical < 0.8 blocks
-	if hDist < 0.45 && vDist < 0.8 {
+	// Step-up & climb jump check: trigger jump when approaching a +1 Y elevation transition or climbing
+	isStepUpMove := false
+	isClimbUpMove := false
+	isClimbDownMove := false
+	if b.pathIndex > 0 && b.pathIndex-1 < len(b.pathMoves) {
+		mType := b.pathMoves[b.pathIndex-1].Type
+		isStepUpMove = mType == pathfind.MoveStepUp
+		isClimbUpMove = mType == pathfind.MoveClimbUp
+		isClimbDownMove = mType == pathfind.MoveClimbDown
+	}
+
+	curFeet := vec3ToBlockPos(b.pos)
+	curFeetType := b.getBlockTypeLocked(curFeet)
+	wpFeet := curWP
+	wpFeetType := b.getBlockTypeLocked(wpFeet)
+	isClimbWP := isClimbUpMove || isClimbDownMove ||
+		curFeetType == pathfind.BlockClimbable || curFeetType == pathfind.BlockLiquidWater ||
+		wpFeetType == pathfind.BlockClimbable || wpFeetType == pathfind.BlockLiquidWater
+
+	// Check if waypoint reached:
+	// For vertical climbing moves (ladder/vine/scaffolding/water), allow relaxed horizontal arrival (0.65m)
+	// so the bot doesn't get blocked by ladder bounding-box offsets against the wall,
+	// and vertical arrival within 0.85m.
+	hArrival := float32(0.45)
+	vArrival := float32(0.80)
+	if isClimbWP {
+		hArrival = 0.65
+		vArrival = 0.85
+	}
+
+	if hDist < hArrival && vDist < vArrival {
 		b.pathIndex++
 		b.pathNodeTicks = 0
 		b.pathStuckTicks = 0
@@ -335,24 +374,19 @@ func (b *Bot) pathFollowTick(c *minecraft.Conn) (jump bool, replyMsg string) {
 	b.moveTarget = targetVec
 	b.mode = modeMoving
 
-	// Step-up jump check: trigger jump when approaching a +1 Y elevation transition
-	// The move leading to curWP is at index b.pathIndex - 1
-	isStepUpMove := false
-	if b.pathIndex > 0 && b.pathIndex-1 < len(b.pathMoves) {
-		isStepUpMove = b.pathMoves[b.pathIndex-1].Type == pathfind.MoveStepUp
-	}
 	isHigherWP := float32(curWP.Y())+eyeOff > b.pos.Y()+0.3
-	if (isStepUpMove || isHigherWP) && hDist <= 1.25 {
+	if (isStepUpMove || isClimbUpMove || isHigherWP) && (hDist <= 1.25 || isClimbUpMove) {
 		jump = true
 	}
 
-	// In-water buoyancy: jump continuously to swim at the surface and prevent sinking/drowning
-	curFeet := vec3ToBlockPos(b.pos)
-	if b.getBlockTypeLocked(curFeet) == pathfind.BlockLiquidWater {
+	// In-water buoyancy & climbable hold: jump continuously to climb up ladder/vine/scaffolding or swim at surface
+	if curFeetType == pathfind.BlockLiquidWater || (curFeetType == pathfind.BlockClimbable && isHigherWP) {
 		jump = true
 	}
 
-	// Anti-stuck and node progress timeout detection
+	// Anti-stuck and node progress timeout detection.
+	// For vertical climbing nodes (such as 10-block ladder climbs), climbing takes 10+ ticks per node.
+	// Allow longer timeout (100 ticks = 5.0s) so normal climbing progress doesn't falsely trigger replan.
 	b.pathNodeTicks++
 	progress := b.pos.Sub(b.pathLastPos)
 	progressLen := float32(math.Sqrt(float64(progress.Dot(progress))))
@@ -363,8 +397,13 @@ func (b *Bot) pathFollowTick(c *minecraft.Conn) (jump bool, replyMsg string) {
 		b.pathLastPos = b.pos
 	}
 
-	// If position is stalled for 25 ticks (1.25s) or failed to reach next node in 50 ticks (2.5s), trigger replan
-	if b.pathStuckTicks >= 25 || b.pathNodeTicks >= 50 {
+	nodeTimeoutTicks := 50
+	if isClimbWP {
+		nodeTimeoutTicks = 100
+	}
+
+	// If position is stalled for 25 ticks (1.25s) or failed to reach next node in timeout, trigger replan
+	if b.pathStuckTicks >= 25 || b.pathNodeTicks >= nodeTimeoutTicks {
 		b.pathReplanCount++
 		b.pathStuckTicks = 0
 		b.pathNodeTicks = 0

@@ -6,6 +6,8 @@ import (
 	"math"
 	"strings"
 
+	"bebot/src/pathfind"
+
 	"github.com/go-gl/mathgl/mgl32"
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
@@ -80,7 +82,7 @@ func playerMetadataState(metadata protocol.EntityMetadata) (sneaking, sprinting,
 	return
 }
 
-func (b *Bot) moveTick(c *minecraft.Conn, jump bool) {
+func (b *Bot) moveTick(c *minecraft.Conn, jump bool) protocol.InputFlags {
 	stalled := b.isServerStalled()
 	b.mu.Lock()
 	if b.mineActive {
@@ -262,20 +264,79 @@ func (b *Bot) moveTick(c *minecraft.Conn, jump bool) {
 	if b.mode == modeIdle {
 		b.moving = false
 	}
+
+	b.mu.Lock()
+	feetPos := vec3ToBlockPos(b.pos)
+	targetFeetPos := vec3ToBlockPos(target)
+	feetBlock := b.getBlockTypeLocked(feetPos)
+	targetFeetBlock := b.getBlockTypeLocked(targetFeetPos)
+	floorBelowFeet := b.getBlockTypeLocked(protocol.BlockPos{feetPos.X(), feetPos.Y() - 1, feetPos.Z()})
+	floorBelowTarget := b.getBlockTypeLocked(protocol.BlockPos{targetFeetPos.X(), targetFeetPos.Y() - 1, targetFeetPos.Z()})
+
+	feetClimbCat := b.getClimbCategoryLocked(feetPos)
+	targetClimbCat := b.getClimbCategoryLocked(targetFeetPos)
+	activeClimbCat := feetClimbCat
+	if activeClimbCat == climbNone {
+		activeClimbCat = targetClimbCat
+	}
+	b.mu.Unlock()
+
+	isClimbing := feetBlock == pathfind.BlockClimbable || feetBlock == pathfind.BlockLiquidWater ||
+		targetFeetBlock == pathfind.BlockClimbable || targetFeetBlock == pathfind.BlockLiquidWater
+	isVerticalClimbing := isClimbing && hDist < 0.45 && vDist > 0.1
+
+	// Detect if climbing or approaching a climbable (like vine or scaffolding) placed on an edge over a drop.
+	// When approaching such an edge climbable, we decelerate to avoid overshooting off the edge into the pit.
+	isEdgeClimbable := (feetBlock == pathfind.BlockClimbable && floorBelowFeet == pathfind.BlockAir) ||
+		(targetFeetBlock == pathfind.BlockClimbable && floorBelowTarget == pathfind.BlockAir)
+
 	if b.moving && !stalled {
 		if hDist > 0.001 {
-			step := b.cfg.Behaviour.WalkSpeed
-			if step > hDist {
-				step = hDist
-			}
-			// When stepping up to an elevated ledge, hold horizontal push if within 0.45m of the ledge
-			// until the bot's elevation reaches near the top of the block, preventing horizontal wall friction / server pushbacks.
-			if dy > 0.4 && b.pos.Y() < target.Y()-0.25 && hDist <= 0.45 {
-				// Wait for vertical jump to reach ledge clearance
+			if !isVerticalClimbing {
+				step := b.cfg.Behaviour.WalkSpeed
+				if isEdgeClimbable || targetFeetBlock == pathfind.BlockClimbable {
+					// Slow down significantly near the vine/scaffolding boundary to latch onto it safely
+					if hDist <= 0.6 && step > 0.05 {
+						step = 0.05
+					}
+				}
+				if step > hDist {
+					step = hDist
+				}
+				// When stepping up to an elevated ledge, hold horizontal push if within 0.45m of the ledge
+				// until the bot's elevation reaches near the top of the block, preventing horizontal wall friction / server pushbacks.
+				if !isClimbing && dy > 0.4 && b.pos.Y() < target.Y()-0.25 && hDist <= 0.45 {
+					// Wait for vertical jump to reach ledge clearance
+				} else {
+					b.pos = b.pos.Add(mgl32.Vec3{dx / hDist * step, 0, dz / hDist * step})
+					b.updateChunkCenterIfMoved()
+				}
 			} else {
-				b.pos = b.pos.Add(mgl32.Vec3{dx / hDist * step, 0, dz / hDist * step})
+				// While vertically climbing, hold horizontal position stable to avoid sliding off ladder/vine/scaffolding
+				alignStep := float32(0.02)
+				if alignStep > hDist {
+					alignStep = hDist
+				}
+				b.pos = b.pos.Add(mgl32.Vec3{dx / hDist * alignStep, 0, dz / hDist * alignStep})
 				b.updateChunkCenterIfMoved()
 			}
+		}
+
+		// Vertical climbing in water pillars, ladders, scaffolding, and vines
+		if isClimbing && vDist > 0.001 {
+			vStep := b.cfg.Behaviour.WalkSpeed
+			if vStep > vDist {
+				vStep = vDist
+			}
+			if dy > 0 {
+				b.pos[1] += vStep
+				jump = true
+			} else if dy < 0 {
+				b.pos[1] -= vStep
+			}
+			b.updateChunkCenterIfMoved()
+			b.velocityY = 0
+			b.jumpBaseY = b.pos.Y()
 		}
 	}
 	b.mu.Lock()
@@ -288,29 +349,34 @@ func (b *Bot) moveTick(c *minecraft.Conn, jump bool) {
 	}
 	b.mu.Unlock()
 
-	if b.moving && dy > .4 && b.velocityY == 0 {
-		jump = true
-	}
-	if (b.mode == modeMimic || b.mode == modeFollowing) && targetPlayer.id != 0 && targetPlayer.jumping {
-		jump = true
-	}
-	if b.velocityY == 0 {
-		b.jumpBaseY = b.pos.Y()
-	}
-	if jump && b.velocityY == 0 {
-		b.velocityY = .42
-	}
-	baseY := target.Y()
-	if b.mode == modeIdle || b.mode == modeCamic || b.mode == modeLookAt || !b.moving || target.Y() > b.jumpBaseY+1.25 {
-		baseY = b.jumpBaseY
-	}
-	if b.velocityY != 0 || b.pos.Y() > baseY+.6 {
-		b.velocityY -= .08
-		b.pos[1] += b.velocityY
-		if b.velocityY <= 0 && b.pos.Y() <= baseY {
-			b.pos[1] = baseY
-			b.velocityY = 0
+	if !isClimbing {
+		if b.moving && dy > .4 && b.velocityY == 0 {
+			jump = true
 		}
+		if (b.mode == modeMimic || b.mode == modeFollowing) && targetPlayer.id != 0 && targetPlayer.jumping {
+			jump = true
+		}
+		if b.velocityY == 0 {
+			b.jumpBaseY = b.pos.Y()
+		}
+		if jump && b.velocityY == 0 {
+			b.velocityY = .42
+		}
+		baseY := target.Y()
+		if b.mode == modeIdle || b.mode == modeCamic || b.mode == modeLookAt || !b.moving || target.Y() > b.jumpBaseY+1.25 {
+			baseY = b.jumpBaseY
+		}
+		if b.velocityY != 0 || b.pos.Y() > baseY+.6 {
+			b.velocityY -= .08
+			b.pos[1] += b.velocityY
+			if b.velocityY <= 0 && b.pos.Y() <= baseY {
+				b.pos[1] = baseY
+				b.velocityY = 0
+			}
+		}
+	} else {
+		b.velocityY = 0
+		b.jumpBaseY = b.pos.Y()
 	}
 
 	progress := b.pos.Sub(b.last)
@@ -342,9 +408,11 @@ func (b *Bot) moveTick(c *minecraft.Conn, jump bool) {
 		flags.Set(packet.InputFlagBlockBreakingDelayEnabled)
 		flags.Set(packet.InputFlagClientAckServerData)
 		if b.moving {
-			flags.Set(packet.InputFlagUp)
-			flags.Set(packet.InputFlagSprinting)
-			flags.Set(packet.InputFlagStartSprinting)
+			if !isVerticalClimbing {
+				flags.Set(packet.InputFlagUp)
+				flags.Set(packet.InputFlagSprinting)
+				flags.Set(packet.InputFlagStartSprinting)
+			}
 		}
 		if b.mode == modeMimic && targetPlayer.sprinting {
 			flags.Set(packet.InputFlagSprinting)
@@ -383,19 +451,33 @@ func (b *Bot) moveTick(c *minecraft.Conn, jump bool) {
 			flags.Set(packet.InputFlagWantUp)
 			flags.Set(packet.InputFlagStartJumping)
 		}
+		if isVerticalClimbing && dy < -0.1 {
+			flags.Set(packet.InputFlagDescend)
+			flags.Set(packet.InputFlagWantDown)
+			// Climbing down water pillars and scaffolding requires sneak to sink/fall through.
+			// Climbing down ladders or vines does NOT sneak (sneaking halts on the ladder/vine rungs).
+			if activeClimbCat == climbScaffolding || activeClimbCat == climbWater {
+				flags.Set(packet.InputFlagSneakDown)
+				flags.Set(packet.InputFlagSneaking)
+			}
+		}
 	} else {
 		flags = baseIdleInputFlags
 	}
 	b.tick++
 	moveZ := float32(0)
-	if b.moving {
+	if b.moving && !isVerticalClimbing {
 		moveZ = 1
 	}
 	yaw := float32(0)
 	if b.moving {
-		yaw = float32(math.Atan2(float64(-dx), float64(dz)) * 180 / math.Pi)
-		if yaw < 0 {
-			yaw += 360
+		if !isVerticalClimbing {
+			yaw = float32(math.Atan2(float64(-dx), float64(dz)) * 180 / math.Pi)
+			if yaw < 0 {
+				yaw += 360
+			}
+		} else {
+			yaw = b.facingYaw
 		}
 	}
 	if b.mode == modeMimic || b.mode == modeCamic {
@@ -688,7 +770,7 @@ func (b *Bot) moveTick(c *minecraft.Conn, jump bool) {
 		// During server stalls, throttle empty keepalive auth packets and repetitive continuous break
 		// packets to match the stall threshold to prevent buffer bursts and anti-cheat kicks on unfreeze.
 		if curStall%throttleTicks != 0 && (len(actions) == 0 || isContinuous) && !mineSwing {
-			return
+			return flags
 		}
 	} else {
 		b.mu.Lock()
@@ -696,46 +778,55 @@ func (b *Bot) moveTick(c *minecraft.Conn, jump bool) {
 		b.mu.Unlock()
 	}
 
-	_ = c.WritePacket(&auth)
-	if placeSwing {
-		_ = c.WritePacket(&packet.Animate{ActionType: packet.AnimateActionSwingArm, EntityRuntimeID: b.entityID})
-	}
-	if mineSwing || (bt != nil && b.mineActive && b.breakTicks%4 == 0) {
-		_ = c.WritePacket(&packet.Animate{ActionType: packet.AnimateActionSwingArm, EntityRuntimeID: b.entityID, SwingSource: packet.AnimateSwingSourceMine})
-		if mineSwing {
-			if tracePackets {
-				log.Printf("bebot: break input action=%d target=%d %d %d\n", protocol.PlayerActionStartBreak, bt.X(), bt.Y(), bt.Z())
+	if c != nil {
+		_ = c.WritePacket(&auth)
+		if placeSwing {
+			_ = c.WritePacket(&packet.Animate{ActionType: packet.AnimateActionSwingArm, EntityRuntimeID: b.entityID})
+		}
+		if mineSwing || (bt != nil && b.mineActive && b.breakTicks%4 == 0) {
+			_ = c.WritePacket(&packet.Animate{ActionType: packet.AnimateActionSwingArm, EntityRuntimeID: b.entityID, SwingSource: packet.AnimateSwingSourceMine})
+			if mineSwing {
+				if tracePackets {
+					log.Printf("bebot: break input action=%d target=%d %d %d\n", protocol.PlayerActionStartBreak, bt.X(), bt.Y(), bt.Z())
+				}
 			}
 		}
-	}
-	b.sentSneaking = desiredSneaking
-	if sneakStart {
-		_ = c.WritePacket(&packet.PlayerAction{EntityRuntimeID: b.entityID, ActionType: protocol.PlayerActionStartSneak, BlockFace: -1})
-	}
-	if sneakStop {
-		_ = c.WritePacket(&packet.PlayerAction{EntityRuntimeID: b.entityID, ActionType: protocol.PlayerActionStopSneak, BlockFace: -1})
-	}
-	if swimStart {
-		_ = c.WritePacket(&packet.PlayerAction{EntityRuntimeID: b.entityID, ActionType: protocol.PlayerActionStartSwimming, BlockFace: -1})
-	}
-	if swimStop {
-		_ = c.WritePacket(&packet.PlayerAction{EntityRuntimeID: b.entityID, ActionType: protocol.PlayerActionStopSwimming, BlockFace: -1})
-	}
-	if b.mode == modeMimic {
-		b.mimicSneaking = targetPlayer.sneaking
-		b.mimicSwimming = targetPlayer.swimming
-	}
-	if b.mode == modeMimic && mirrorSwing {
-		_ = c.WritePacket(&packet.Animate{ActionType: packet.AnimateActionSwingArm, EntityRuntimeID: b.entityID, SwingSource: packet.AnimateSwingSourceAttack})
-	}
-	if b.mode == modeMimic && mirrorUse {
-		_ = c.WritePacket(&packet.PlayerAction{EntityRuntimeID: b.entityID, ActionType: protocol.PlayerActionStartUsingItem, BlockFace: -1})
-	}
-	if b.emoteRepeat && b.emoteID != "" && b.tick >= b.emoteNextTick {
-		_ = c.WritePacket(&packet.Emote{EntityRuntimeID: b.entityID, EmoteID: b.emoteID, EmoteLength: b.emoteLength, Flags: 0})
-		b.emoteNextTick = b.tick + uint64(b.emoteLength)
+		b.sentSneaking = desiredSneaking
+		if sneakStart {
+			_ = c.WritePacket(&packet.PlayerAction{EntityRuntimeID: b.entityID, ActionType: protocol.PlayerActionStartSneak, BlockFace: -1})
+		}
+		if sneakStop {
+			_ = c.WritePacket(&packet.PlayerAction{EntityRuntimeID: b.entityID, ActionType: protocol.PlayerActionStopSneak, BlockFace: -1})
+		}
+		if swimStart {
+			_ = c.WritePacket(&packet.PlayerAction{EntityRuntimeID: b.entityID, ActionType: protocol.PlayerActionStartSwimming, BlockFace: -1})
+		}
+		if swimStop {
+			_ = c.WritePacket(&packet.PlayerAction{EntityRuntimeID: b.entityID, ActionType: protocol.PlayerActionStopSwimming, BlockFace: -1})
+		}
+		if b.mode == modeMimic {
+			b.mimicSneaking = targetPlayer.sneaking
+			b.mimicSwimming = targetPlayer.swimming
+		}
+		if b.mode == modeMimic && mirrorSwing {
+			_ = c.WritePacket(&packet.Animate{ActionType: packet.AnimateActionSwingArm, EntityRuntimeID: b.entityID, SwingSource: packet.AnimateSwingSourceAttack})
+		}
+		if b.mode == modeMimic && mirrorUse {
+			_ = c.WritePacket(&packet.PlayerAction{EntityRuntimeID: b.entityID, ActionType: protocol.PlayerActionStartUsingItem, BlockFace: -1})
+		}
+		if b.emoteRepeat && b.emoteID != "" && b.tick >= b.emoteNextTick {
+			_ = c.WritePacket(&packet.Emote{EntityRuntimeID: b.entityID, EmoteID: b.emoteID, EmoteLength: b.emoteLength, Flags: 0})
+			b.emoteNextTick = b.tick + uint64(b.emoteLength)
+		}
+	} else {
+		b.sentSneaking = desiredSneaking
+		if b.mode == modeMimic {
+			b.mimicSneaking = targetPlayer.sneaking
+			b.mimicSwimming = targetPlayer.swimming
+		}
 	}
 	b.last = b.pos
+	return flags
 }
 
 func inputFlagsValue(f protocol.InputFlags) string {

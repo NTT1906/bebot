@@ -405,3 +405,146 @@ func TestConfiguredWeightsChangePlanCostAndHeuristic(t *testing.T) {
 		t.Errorf("expected configured vertical heuristic 20, got %v", h)
 	}
 }
+
+// TestPlan_LadderClimbUpAndDown tests ascending and descending vertical ladders.
+func TestPlan_LadderClimbUpAndDown(t *testing.T) {
+	w := newMockWorld()
+	// Ground floor at Y=63
+	w.set(0, 63, 0, BlockSolid)
+	// Supporting wall at Z=1 for Y=64..67
+	for y := int32(64); y <= 67; y++ {
+		w.set(0, y, 1, BlockSolid)
+		// Ladder attached to wall at Z=0
+		w.set(0, y, 0, BlockClimbable)
+	}
+
+	planner := NewPlanner()
+	opts := DefaultSearchOptions()
+
+	// 1. Ascend ladder from Y=64 to Y=67
+	start := protocol.BlockPos{0, 64, 0}
+	goal := protocol.BlockPos{0, 67, 0}
+	res, ok := planner.Plan(w, start, goal, opts)
+	if !ok {
+		t.Fatalf("expected ladder climb path to be found")
+	}
+	if len(res.Moves) != 3 {
+		t.Fatalf("expected 3 climb up moves, got %d: %+v", len(res.Moves), res.Moves)
+	}
+	for i, m := range res.Moves {
+		if m.Type != MoveClimbUp {
+			t.Errorf("move %d: expected MoveClimbUp, got %v", i, m.Type)
+		}
+	}
+
+	// 2. Descend ladder from Y=67 to Y=64
+	resDown, okDown := planner.Plan(w, goal, start, opts)
+	if !okDown {
+		t.Fatalf("expected ladder descent path to be found")
+	}
+	if len(resDown.Moves) != 3 {
+		t.Fatalf("expected 3 climb down moves, got %d: %+v", len(resDown.Moves), resDown.Moves)
+	}
+	for i, m := range resDown.Moves {
+		if m.Type != MoveClimbDown {
+			t.Errorf("move %d: expected MoveClimbDown, got %v", i, m.Type)
+		}
+	}
+}
+
+// TestPlan_WaterPillarAscend tests swimming up a vertical water column.
+func TestPlan_WaterPillarAscend(t *testing.T) {
+	w := newMockWorld()
+	// Solid basin floor at Y=63
+	w.set(0, 63, 0, BlockSolid)
+	// Water column at (0, Y, 0) for Y=64..68
+	for y := int32(64); y <= 68; y++ {
+		w.set(0, y, 0, BlockLiquidWater)
+	}
+
+	planner := NewPlanner()
+	opts := DefaultSearchOptions()
+	start := protocol.BlockPos{0, 64, 0}
+	goal := protocol.BlockPos{0, 68, 0}
+
+	res, ok := planner.Plan(w, start, goal, opts)
+	if !ok {
+		t.Fatalf("expected water pillar ascent path to be found")
+	}
+	if len(res.Moves) != 4 {
+		t.Fatalf("expected 4 climb up moves in water pillar, got %d: %+v", len(res.Moves), res.Moves)
+	}
+	for i, m := range res.Moves {
+		if m.Type != MoveClimbUp {
+			t.Errorf("move %d: expected MoveClimbUp, got %v", i, m.Type)
+		}
+	}
+}
+
+// TestPlan_ScaffoldingAndVines tests climbing scaffolding and vine blocks.
+func TestPlan_ScaffoldingAndVines(t *testing.T) {
+	// Scaffolding tower
+	w := newMockWorld()
+	w.set(0, 63, 0, BlockSolid)
+	for y := int32(64); y <= 66; y++ {
+		w.set(0, y, 0, BlockClimbable) // scaffolding
+	}
+
+	planner := NewPlanner()
+	opts := DefaultSearchOptions()
+	res, ok := planner.Plan(w, protocol.BlockPos{0, 64, 0}, protocol.BlockPos{0, 66, 0}, opts)
+	if !ok {
+		t.Fatalf("expected scaffolding climb path to be found")
+	}
+	if len(res.Moves) != 2 {
+		t.Fatalf("expected 2 moves, got %d: %+v", len(res.Moves), res.Moves)
+	}
+	if res.Moves[0].Type != MoveClimbUp || res.Moves[1].Type != MoveClimbUp {
+		t.Errorf("expected MoveClimbUp for scaffolding, got: %+v", res.Moves)
+	}
+}
+
+// TestPlan_LadderStepOffOntoPlatform tests ascending a ladder and stepping off onto an elevated platform.
+func TestPlan_LadderStepOffOntoPlatform(t *testing.T) {
+	w := newMockWorld()
+	w.set(0, 63, 0, BlockSolid)
+	// Ladder at (0, 64..66, 0)
+	w.set(0, 64, 0, BlockClimbable)
+	w.set(0, 65, 0, BlockClimbable)
+	w.set(0, 66, 0, BlockClimbable)
+	// Supporting wall at (0, 64..66, 1)
+	w.set(0, 64, 1, BlockSolid)
+	w.set(0, 65, 1, BlockSolid)
+	w.set(0, 66, 1, BlockSolid)
+	// Elevated platform at (1, 66, 0) with solid floor at Y=65
+	w.set(1, 65, 0, BlockSolid)
+
+	planner := NewPlanner()
+	opts := DefaultSearchOptions()
+	// Start at bottom of ladder, goal on elevated platform
+	start := protocol.BlockPos{0, 64, 0}
+	goal := protocol.BlockPos{1, 66, 0}
+
+	res, ok := planner.Plan(w, start, goal, opts)
+	if !ok {
+		t.Fatalf("expected path from ladder to platform to be found")
+	}
+	// Expected: ClimbUp moves up the ladder, then WalkCardinal onto platform
+	if len(res.Moves) < 2 {
+		t.Fatalf("expected at least 2 moves, got %d: %+v", len(res.Moves), res.Moves)
+	}
+	hasClimb := false
+	for _, m := range res.Moves {
+		if m.Type == MoveClimbUp {
+			hasClimb = true
+			break
+		}
+	}
+	if !hasClimb {
+		t.Errorf("expected at least one MoveClimbUp, got: %+v", res.Moves)
+	}
+	lastMove := res.Moves[len(res.Moves)-1]
+	if lastMove.To != goal {
+		t.Errorf("expected last move to reach goal %v, got %v", goal, lastMove.To)
+	}
+}

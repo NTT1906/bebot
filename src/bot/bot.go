@@ -292,6 +292,8 @@ func pathSearchOptionsFromConfig(cfg config.Config) pathfind.SearchOptions {
 		Drop2:        w.Drop2,
 		Drop3:        w.Drop3,
 		WaterPenalty: w.WaterPenalty,
+		ClimbUp:      w.ClimbUp,
+		ClimbDown:    w.ClimbDown,
 		Vertical:     w.Vertical,
 	}
 	return opts

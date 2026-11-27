@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-gl/mathgl/mgl32"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
 // newLoadedBlockRegistry builds a registry that satisfies the palette
@@ -44,6 +45,9 @@ func TestBotWorldView(t *testing.T) {
 	reg.Register(4, "minecraft:cactus")
 	reg.Register(5, "minecraft:poppy")
 	reg.Register(6, "minecraft:short_grass")
+	reg.Register(7, "minecraft:ladder")
+	reg.Register(8, "minecraft:vine")
+	reg.Register(9, "minecraft:scaffolding")
 
 	cache := NewChunkCache()
 	cache.Enable(protocol.SubChunkPos{0, 4, 0})
@@ -93,6 +97,20 @@ func TestBotWorldView(t *testing.T) {
 	cache.OnBlockUpdate(protocol.BlockPos{5, 64, 0}, 6) // short_grass
 	if bt := wv.GetBlockType(protocol.BlockPos{5, 64, 0}); bt != pathfind.BlockAir {
 		t.Errorf("expected BlockAir for short_grass, got %v", bt)
+	}
+
+	// Climbables (Ladder, Vine, Scaffolding -> BlockClimbable)
+	cache.OnBlockUpdate(protocol.BlockPos{6, 64, 0}, 7) // ladder
+	if bt := wv.GetBlockType(protocol.BlockPos{6, 64, 0}); bt != pathfind.BlockClimbable {
+		t.Errorf("expected BlockClimbable for ladder, got %v", bt)
+	}
+	cache.OnBlockUpdate(protocol.BlockPos{7, 64, 0}, 8) // vine
+	if bt := wv.GetBlockType(protocol.BlockPos{7, 64, 0}); bt != pathfind.BlockClimbable {
+		t.Errorf("expected BlockClimbable for vine, got %v", bt)
+	}
+	cache.OnBlockUpdate(protocol.BlockPos{8, 64, 0}, 9) // scaffolding
+	if bt := wv.GetBlockType(protocol.BlockPos{8, 64, 0}); bt != pathfind.BlockClimbable {
+		t.Errorf("expected BlockClimbable for scaffolding, got %v", bt)
 	}
 
 	// Single block updates override chunk cache
@@ -777,5 +795,169 @@ func TestPathSearchOptionsFromConfig(t *testing.T) {
 	}
 	if opts.Weights.StepUp != 2.5 || opts.Weights.WalkCardinal != pathfind.CostWalkCardinal {
 		t.Errorf("unexpected weights: %+v", opts.Weights)
+	}
+}
+
+// TestClimbingMovementStabilization verifies that climbing vertically on a ladder
+// keeps horizontal movement stabilized (prevents falling off) and steps vertically.
+func TestClimbingMovementStabilization(t *testing.T) {
+	b := newTestPathBot()
+	b.cfg.Behaviour.WalkSpeed = 0.15
+
+	// Register ladder at RID 7
+	b.blockRegistry.Register(7, "minecraft:ladder")
+	// Ladder at (0, 64, 0) and (0, 65, 0)
+	b.blockRuntimeIDs[protocol.BlockPos{0, 64, 0}] = 7
+	b.blockRuntimeIDs[protocol.BlockPos{0, 65, 0}] = 7
+
+	// Bot positioned at (0.52, 64.0, 0.51) - slightly off center
+	b.pos = mgl32.Vec3{0.52, 64.0, 0.51}
+	b.facingYaw = 180.0
+	// Target is vertically above at (0.5, 65.0, 0.5)
+	b.moveTarget = mgl32.Vec3{0.5, 65.0, 0.5}
+	b.mode = modeMoving
+
+	// Run moveTick
+	b.moveTick(nil, false)
+
+	// Verify bot climbed vertically upwards
+	if b.pos.Y() <= 64.0 {
+		t.Errorf("expected bot to climb upwards in Y, got Y=%v", b.pos.Y())
+	}
+	// Verify horizontal position gently centered towards 0.5 without overshooting
+	if b.pos.X() < 0.5 || b.pos.X() > 0.52 {
+		t.Errorf("unexpected X drift during ladder climb: X=%v", b.pos.X())
+	}
+	if b.pos.Z() < 0.5 || b.pos.Z() > 0.51 {
+		t.Errorf("unexpected Z drift during ladder climb: Z=%v", b.pos.Z())
+	}
+	// Verify facing yaw was NOT wildly swung by the tiny horizontal drift
+	if b.facingYaw != 180.0 {
+		t.Errorf("expected facingYaw to remain stable during vertical climb, got %v", b.facingYaw)
+	}
+}
+
+// TestClimbDescentSneakFlags verifies that:
+// 1. Descending ladder does NOT set sneak flags.
+// 2. Descending scaffolding DOES set sneak flags.
+// 3. Descending water DOES set sneak flags.
+func TestClimbDescentSneakFlags(t *testing.T) {
+	tests := []struct {
+		name         string
+		blockName    string
+		expectSneak  bool
+	}{
+		{name: "Ladder", blockName: "minecraft:ladder", expectSneak: false},
+		{name: "Vine", blockName: "minecraft:vine", expectSneak: false},
+		{name: "Scaffolding", blockName: "minecraft:scaffolding", expectSneak: true},
+		{name: "Water", blockName: "minecraft:water", expectSneak: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b := newTestPathBot()
+			b.cfg.Behaviour.WalkSpeed = 0.15
+
+			rid := uint32(10)
+			b.blockRegistry.Register(rid, tt.blockName)
+			b.blockRuntimeIDs[protocol.BlockPos{0, 65, 0}] = rid
+			b.blockRuntimeIDs[protocol.BlockPos{0, 64, 0}] = rid
+
+			// Bot at (0.5, 65.0, 0.5) descending to (0.5, 64.0, 0.5)
+			b.pos = mgl32.Vec3{0.5, 65.0, 0.5}
+			b.moveTarget = mgl32.Vec3{0.5, 64.0, 0.5}
+			b.mode = modeMoving
+
+			flags := b.moveTick(nil, false)
+
+			hasSneakDown := flags.Load(packet.InputFlagSneakDown)
+			hasSneaking := flags.Load(packet.InputFlagSneaking)
+			hasDescend := flags.Load(packet.InputFlagDescend)
+
+			if !hasDescend {
+				t.Errorf("%s: expected InputFlagDescend to be set", tt.name)
+			}
+			if tt.expectSneak && (!hasSneakDown || !hasSneaking) {
+				t.Errorf("%s: expected sneak flags to be set, got sneakDown=%v sneak=%v", tt.name, hasSneakDown, hasSneaking)
+			}
+			if !tt.expectSneak && (hasSneakDown || hasSneaking) {
+				t.Errorf("%s: expected sneak flags NOT to be set, got sneakDown=%v sneak=%v", tt.name, hasSneakDown, hasSneaking)
+			}
+		})
+	}
+}
+
+// TestClimbEdgeDeceleration verifies that approaching a climbable block placed on an edge
+// over open air slows down horizontal approach speed to avoid walking off the edge.
+func TestClimbEdgeDeceleration(t *testing.T) {
+	b := newTestPathBot()
+	b.cfg.Behaviour.WalkSpeed = 0.15 // Normal walk speed
+
+	// Solid floor at (0, 63, 0), air pit at (1, 63, 0)
+	// Vine at edge at (1, 64, 0)
+	b.blockRegistry.Register(1, "minecraft:stone")
+	b.blockRegistry.Register(2, "minecraft:vine")
+	b.blockRegistry.Register(0, "minecraft:air")
+
+	b.blockRuntimeIDs[protocol.BlockPos{0, 63, 0}] = 1
+	b.blockRuntimeIDs[protocol.BlockPos{0, 64, 0}] = 0 // air where bot stands
+	b.blockRuntimeIDs[protocol.BlockPos{1, 63, 0}] = 0 // pit below vine
+	b.blockRuntimeIDs[protocol.BlockPos{1, 64, 0}] = 2 // vine on edge
+
+	// Bot at (0.5, 64.0, 0.5), moving towards vine at (1.0, 64.0, 0.5)
+	// Distance is 0.5m (<= 0.6m)
+	b.pos = mgl32.Vec3{0.5, 64.0, 0.5}
+	b.moveTarget = mgl32.Vec3{1.0, 64.0, 0.5}
+	b.mode = modeMoving
+
+	initialX := b.pos.X()
+	b.moveTick(nil, false)
+	deltaX := b.pos.X() - initialX
+
+	// At normal speed it would step 0.15m. Near edge vine it should be clamped to ~0.05m.
+	if deltaX > 0.055 {
+		t.Errorf("expected decelerated step <= 0.055 near edge vine, got deltaX=%v", deltaX)
+	}
+	if deltaX < 0.045 {
+		t.Errorf("expected positive step towards edge vine, got deltaX=%v", deltaX)
+	}
+}
+
+// TestClimbWaypointRelaxedArrival verifies that climbing waypoints (MoveClimbUp / MoveClimbDown)
+// successfully progress with relaxed horizontal tolerance (0.65m) and vertical tolerance (0.85m),
+// and give climbing nodes extra timeout headroom (100 ticks).
+func TestClimbWaypointRelaxedArrival(t *testing.T) {
+	b := newTestPathBot()
+	b.pathActive = true
+	b.pathNodes = []protocol.BlockPos{
+		{248, 63, -205},
+		{248, 64, -205},
+		{248, 65, -205},
+	}
+	b.pathMoves = []pathfind.Move{
+		{From: protocol.BlockPos{248, 63, -205}, To: protocol.BlockPos{248, 64, -205}, Type: pathfind.MoveClimbUp, Cost: 1.2},
+		{From: protocol.BlockPos{248, 64, -205}, To: protocol.BlockPos{248, 65, -205}, Type: pathfind.MoveClimbUp, Cost: 1.2},
+	}
+	b.pathIndex = 1
+	b.pathTargetPos = protocol.BlockPos{248, 65, -205}
+	b.pathTargetMinDist = 10.0
+
+	// Register ladder
+	b.blockRegistry.Register(7, "minecraft:ladder")
+	b.blockRuntimeIDs[protocol.BlockPos{248, 63, -205}] = 7
+	b.blockRuntimeIDs[protocol.BlockPos{248, 64, -205}] = 7
+	b.blockRuntimeIDs[protocol.BlockPos{248, 65, -205}] = 7
+
+	// Bot is at (248.90, 64.20, -204.50). Horizontal dist to (248.5, -204.5) is 0.40m <= 0.65m.
+	// Vertical dist to 64.0 is 0.20m <= 0.85m.
+	b.pos = mgl32.Vec3{248.90, 64.20, -204.50}
+
+	jump, _ := b.pathFollowTick(nil)
+
+	if !jump {
+		t.Errorf("expected jump to be true when climbing up")
+	}
+	if b.pathIndex != 2 {
+		t.Errorf("expected waypoint index to advance to 2, got %d", b.pathIndex)
 	}
 }

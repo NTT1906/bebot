@@ -13,6 +13,8 @@ const (
 	CostDrop2        = 1.60  // Falling 2 blocks
 	CostDrop3        = 2.20  // Falling 3 blocks
 	CostWaterPenalty = 0.20  // Mild swimming drag penalty (prefers short water shortcuts over land detours)
+	CostClimbUp      = 1.20  // Ascending ladder, vine, scaffolding, or water pillar
+	CostClimbDown    = 1.00  // Descending ladder, vine, scaffolding, or water pillar
 )
 
 // cardinalOffsets define the 4 horizontal cardinal directions.
@@ -33,19 +35,19 @@ var diagonalOffsets = [4][2]int32{
 
 // isPassable returns true if the block does not obstruct the player's bounding box.
 func isPassable(t BlockType) bool {
-	return t == BlockAir || t == BlockLiquidWater
+	return t == BlockAir || t == BlockLiquidWater || t == BlockClimbable
 }
 
 // isStandableSurface returns true if the block provides a solid ground surface.
 func isStandableSurface(t BlockType) bool {
-	return t == BlockSolid
+	return t == BlockSolid || t == BlockClimbable
 }
 
 // isStandingPosValid checks whether a coordinate satisfies player navigation:
-//  1. Feet voxel is passable (BlockAir or BlockLiquidWater)
-//  2. Head voxel (Y+1) is passable (BlockAir or BlockLiquidWater)
-//  3. If feet is in water, player can float/swim regardless of water depth.
-//     If feet is in air, floor voxel (Y-1) must be solid ground.
+//  1. Feet voxel is passable (BlockAir, BlockLiquidWater, or BlockClimbable)
+//  2. Head voxel (Y+1) is passable (BlockAir, BlockLiquidWater, or BlockClimbable)
+//  3. If feet is in water or climbable (ladder, vine, scaffolding), player can hang/float/climb.
+//     If feet is in air, floor voxel (Y-1) must be a standable surface.
 func isStandingPosValid(w WorldView, pos protocol.BlockPos) bool {
 	feet := w.GetBlockType(pos)
 	if !isPassable(feet) {
@@ -55,8 +57,8 @@ func isStandingPosValid(w WorldView, pos protocol.BlockPos) bool {
 	if !isPassable(head) {
 		return false
 	}
-	if feet == BlockLiquidWater {
-		return true // Swimming / floating across water of any depth
+	if feet == BlockLiquidWater || feet == BlockClimbable {
+		return true // Swimming / floating across water, or clinging to ladder/vine/scaffolding
 	}
 	floor := w.GetBlockType(protocol.BlockPos{pos.X(), pos.Y() - 1, pos.Z()})
 	return isStandableSurface(floor)
@@ -67,12 +69,66 @@ func GetNeighbors(w WorldView, curr protocol.BlockPos, opts SearchOptions) []Mov
 	costs := opts.Weights.normalized()
 
 	// Pre-allocate buffer for maximum expected transitions:
-	// 4 cardinal + 4 diagonal + 4 step-up + 12 drops = 24 moves
-	moves := make([]Move, 0, 24)
+	// 2 vertical climb + 4 cardinal + 4 diagonal + 4 step-up + 12 drops = 26 moves
+	moves := make([]Move, 0, 26)
 
 	currX := curr.X()
 	currY := curr.Y()
 	currZ := curr.Z()
+
+	currFeet := w.GetBlockType(curr)
+
+	// -------------------------------------------------------------------------
+	// 0. Vertical Climbing (Water Pillars, Ladders, Scaffolding, Vines)
+	// -------------------------------------------------------------------------
+
+	// A. Climb Up (+1 Y)
+	up := protocol.BlockPos{currX, currY + 1, currZ}
+	upFeet := w.GetBlockType(up)
+	upHead := w.GetBlockType(protocol.BlockPos{currX, currY + 2, currZ})
+
+	// Can climb up if:
+	// - currently on a climbable block or swimming in water, OR
+	// - the voxel directly above is a climbable block (e.g. stepping onto the bottom of a ladder)
+	// AND both the target feet and target head are passable.
+	canClimbUp := (currFeet == BlockClimbable || upFeet == BlockClimbable ||
+		currFeet == BlockLiquidWater || upFeet == BlockLiquidWater) &&
+		isPassable(upFeet) && isPassable(upHead)
+
+	if canClimbUp && isStandingPosValid(w, up) {
+		cost := costs.ClimbUp
+		if currFeet == BlockLiquidWater || upFeet == BlockLiquidWater {
+			cost += costs.WaterPenalty
+		}
+		moves = append(moves, Move{
+			From: curr,
+			To:   up,
+			Type: MoveClimbUp,
+			Cost: cost,
+		})
+	}
+
+	// B. Climb Down (-1 Y)
+	down := protocol.BlockPos{currX, currY - 1, currZ}
+	downFeet := w.GetBlockType(down)
+
+	// Can climb down if currently on climbable/water, or target below is climbable/water
+	canClimbDown := (currFeet == BlockClimbable || downFeet == BlockClimbable ||
+		currFeet == BlockLiquidWater || downFeet == BlockLiquidWater) &&
+		isPassable(downFeet)
+
+	if canClimbDown && isStandingPosValid(w, down) {
+		cost := costs.ClimbDown
+		if currFeet == BlockLiquidWater || downFeet == BlockLiquidWater {
+			cost += costs.WaterPenalty
+		}
+		moves = append(moves, Move{
+			From: curr,
+			To:   down,
+			Type: MoveClimbDown,
+			Cost: cost,
+		})
+	}
 
 	// -------------------------------------------------------------------------
 	// 1. Cardinal Walks & Step-Ups & Drops
@@ -131,7 +187,7 @@ func GetNeighbors(w WorldView, curr protocol.BlockPos, opts SearchOptions) []Mov
 						}
 						// Check landing: either solid floor below, OR dropping directly into water!
 						landingFloor := w.GetBlockType(protocol.BlockPos{nx, currY - drop - 1, nz})
-						if isStandableSurface(landingFloor) || dropType == BlockLiquidWater {
+						if isStandableSurface(landingFloor) || dropType == BlockLiquidWater || dropType == BlockClimbable {
 							// Valid landing found!
 							var dropCost float64
 							switch drop {
