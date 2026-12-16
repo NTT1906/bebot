@@ -610,6 +610,15 @@ func (b *Bot) readPackets(c *minecraft.Conn) error {
 				msgs = append(msgs, text)
 			}
 			log.Printf("bebot: command output (success=%d): %s\n", p.SuccessCount, strings.Join(msgs, " | "))
+			if p.SuccessCount == 0 && capKey == "commands.generic.syntax" {
+				b.mu.Lock()
+				retryText := b.pendingSayText
+				b.pendingSayText = ""
+				b.mu.Unlock()
+				if retryText != "" {
+					go b.runCommand("/me | " + retryText)
+				}
+			}
 			if p.SuccessCount == 0 && capKey == "commands.generic.error.permissions" && len(capParams) > 0 {
 				switch capParams[0] {
 				case "say":
