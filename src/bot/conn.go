@@ -602,6 +602,18 @@ func (b *Bot) readPackets(c *minecraft.Conn) error {
 				msgs = append(msgs, text)
 			}
 			log.Printf("bebot: command output (success=%d): %s\n", p.SuccessCount, strings.Join(msgs, " | "))
+			if p.SuccessCount == 0 && capKey == "commands.generic.error.permissions" && len(capParams) > 0 && capParams[0] == "say" {
+				b.mu.Lock()
+				b.offlineSayNoOp = true
+				retryText := b.pendingSayText
+				retryTarget := b.pendingSayTarget
+				b.pendingSayText = ""
+				b.pendingSayTarget = ""
+				b.mu.Unlock()
+				if retryText != "" && retryTarget != "" {
+					go b.whisper(retryTarget, retryText)
+				}
+			}
 			b.mu.Lock()
 			cap := b.capture
 			b.capture = nil

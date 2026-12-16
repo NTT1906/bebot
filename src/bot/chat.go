@@ -20,6 +20,11 @@ func (b *Bot) say(s string) {
 	b.mu.Lock()
 	c := b.conn
 	name := b.botName
+	noOp := b.offlineSayNoOp
+	target := b.commandSender
+	if target == "" {
+		target = b.cfg.Superuser
+	}
 	b.mu.Unlock()
 	if c == nil {
 		log.Println("bebot: not connected; cannot send chat")
@@ -31,6 +36,14 @@ func (b *Bot) say(s string) {
 	}
 	var err error
 	if id.XUID == "" {
+		if noOp && target != "" {
+			b.whisper(target, s)
+			return
+		}
+		b.mu.Lock()
+		b.pendingSayText = s
+		b.pendingSayTarget = target
+		b.mu.Unlock()
 		err = c.WritePacket(&packet.CommandRequest{
 			CommandLine: "/say " + s,
 			CommandOrigin: protocol.CommandOrigin{
@@ -283,6 +296,12 @@ func (b *Bot) handleTextPacket(p *packet.Text) {
 		}
 		b.handleWhisper(p.SourceName, p.Message)
 	case packet.TextTypeRaw, packet.TextTypeSystem:
+		if strings.Contains(p.Message, "commands.op.message") {
+			b.mu.Lock()
+			b.offlineSayNoOp = false
+			b.mu.Unlock()
+			return
+		}
 		if from, msg, ok := parseWhisper(p.Message); ok {
 			b.handleWhisper(from, msg)
 			return
