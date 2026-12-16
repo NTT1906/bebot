@@ -27,25 +27,25 @@ type Mirror struct {
 
 var mirrors = []Mirror{
 	{
-		Name:     "CloudburstMC Data (NBT)",
-		URL:      "https://raw.githubusercontent.com/CloudburstMC/Data/master/block_palette.nbt",
+		Name:     "Bedrock Crustaceans (JSON)",
+		URL:      "https://raw.githubusercontent.com/bedrock-crustaceans/vanilla/main/data/blocks/block_hashes.json",
+		IsJSON:   true,
+		Filename: "block_hashes.json",
+	},
+	{
+		Name:     "PocketMine BedrockData (NBT)",
+		URL:      "https://raw.githubusercontent.com/pmmp/BedrockData/master/canonical_block_states.nbt",
 		Filename: "block_palette.nbt",
 	},
 	{
-		Name:     "GeyserMC Core (NBT)",
-		URL:      "https://raw.githubusercontent.com/GeyserMC/Geyser/master/core/src/main/resources/bedrock/block_palette.nbt",
+		Name:     "CloudburstMC Data (NBT)",
+		URL:      "https://raw.githubusercontent.com/CloudburstMC/Data/master/block_palette.nbt",
 		Filename: "block_palette.nbt",
 	},
 	{
 		Name:     "Altay BedrockData (NBT)",
 		URL:      "https://raw.githubusercontent.com/altayofficial/BedrockData/master/block_palette.nbt",
 		Filename: "block_palette.nbt",
-	},
-	{
-		Name:     "Bedrock Crustaceans (JSON)",
-		URL:      "https://raw.githubusercontent.com/bedrock-crustaceans/vanilla/main/data/blocks/block_hashes.json",
-		IsJSON:   true,
-		Filename: "block_hashes.json",
 	},
 }
 
@@ -169,10 +169,16 @@ func main() {
 		}
 	}
 
-	// Write file into data/
+	// Write file into data/ and remove any stale alternate palette file so
+	// BlockRegistry.InitFromGameData loads the newly downloaded format.
 	if err := os.WriteFile(targetFilePath, downloadedData, 0644); err != nil {
 		fmt.Printf("Error saving file %s: %v\n", targetFilePath, err)
 		os.Exit(1)
+	}
+	if successfulMirror.Filename == "block_hashes.json" {
+		_ = os.Remove(filepath.Join(dataDir, "block_palette.nbt"))
+	} else {
+		_ = os.Remove(filepath.Join(dataDir, "block_hashes.json"))
 	}
 
 	// Write metadata JSON
