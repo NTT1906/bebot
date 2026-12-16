@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"math"
 	"math/rand/v2"
-	"net"
 	"runtime"
 	"strconv"
 	"strings"
@@ -21,7 +20,6 @@ import (
 	"github.com/df-mc/go-nethernet"
 	"github.com/df-mc/go-nethernet/discovery"
 	"github.com/google/uuid"
-	"github.com/sandertv/go-raknet"
 	"github.com/sandertv/gophertunnel/minecraft"
 	mauth "github.com/sandertv/gophertunnel/minecraft/auth"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
@@ -29,51 +27,28 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
-// pingServer pings the given Bedrock address with a short per-attempt deadline
-// and parses the RakNet or NetherNet pong.
+// pingServer pings the given Bedrock address via NetherNet (HTTPS / HTTP)
+// and parses the server pong.
 func pingServer(ctx context.Context, address string) (netproto.ServerPong, string, string, error) {
-	// 1. Try RakNet first (with a short 3s timeout)
-	rakCtx, rakCancel := context.WithTimeout(ctx, 3*time.Second)
-	defer rakCancel()
-	pongBytes, rakErr := raknet.PingContext(rakCtx, address)
-	if rakErr == nil {
-		if p, err := netproto.ParseServerPong(pongBytes); err == nil {
-			return p, "raknet", address, nil
-		}
-	}
-
-	// 2. If RakNet fails/times out, try NetherNet (HTTPS / HTTP)
 	netherCtx, netherCancel := context.WithTimeout(ctx, 5*time.Second)
 	defer netherCancel()
 	n := minecraft.NetherNet{}
+	var lastErr error
 	for _, scheme := range []string{"https://", "http://"} {
 		target := scheme + address
 		pongBytes, nErr := n.PingContext(netherCtx, target)
 		if nErr == nil {
 			if p, err := netproto.ParseServerPong(pongBytes); err == nil {
 				return p, "nethernet", target, nil
+			} else {
+				lastErr = err
 			}
+		} else {
+			lastErr = nErr
 		}
 	}
 
-	// 3. If local address (127.0.0.1 or localhost) on port 19132 failed, check if Bedrock LAN opened on 19133..19140
-	host, portStr, splitErr := net.SplitHostPort(address)
-	if splitErr == nil && (host == "127.0.0.1" || host == "localhost") && portStr == "19132" {
-		for testPort := 19133; testPort <= 19140; testPort++ {
-			testAddr := fmt.Sprintf("%s:%d", host, testPort)
-			tCtx, tCancel := context.WithTimeout(ctx, 500*time.Millisecond)
-			pBytes, pErr := raknet.PingContext(tCtx, testAddr)
-			tCancel()
-			if pErr == nil {
-				if p, err := netproto.ParseServerPong(pBytes); err == nil {
-					log.Printf("bebot: discovered local LAN world on port %d\n", testPort)
-					return p, "raknet", testAddr, nil
-				}
-			}
-		}
-	}
-
-	return netproto.ServerPong{}, "", "", fmt.Errorf("ping %s: raknet (%v) and nethernet failed", address, rakErr)
+	return netproto.ServerPong{}, "", "", fmt.Errorf("ping %s via nethernet failed: %v", address, lastErr)
 }
 
 func (b *Bot) connectLocal(ctx context.Context) error {

@@ -4,10 +4,6 @@ github.com/coder/websocket v1.8.15 h1:6B2JPeOGlpff2Uz6vOEH1Vzpi0iUz20A+lPVhPHtNU
 github.com/coder/websocket v1.8.15/go.mod h1:NX3SzP+inril6yawo5CQXx8+fk145lPDC6pumgx0mVg=
 github.com/coreos/go-oidc/v3 v3.20.0 h1:EtE0WIBHk03N+DqGkY4+UONzzZHk7amKt6IyNd7OsZE=
 github.com/coreos/go-oidc/v3 v3.20.0/go.mod h1:DYCf24+ncYi+XkIH97GY1+dqoRlbaSI26KVTCI9SrY4=
-github.com/df-mc/go-nethernet v1.0.27-0.20261104184408-4c06b550759d h1:nGXN/czojaXEFM+GQ3fkVVdUziFEaDl9EtID7QmHUi4=
-github.com/df-mc/go-nethernet v1.0.27-0.20261104184408-4c06b550759d/go.mod h1:mAr8SKYJE76IwMZjqgtAQuMJbkzR0W+DS8MIV6CekZg=
-github.com/df-mc/go-nethernet v1.0.27 h1:ZMljSMYgN7zmzCFe/V++A0AhhYcA26hk4Gr+OrEyM0I=
-github.com/df-mc/go-nethernet v1.0.27/go.mod h1:mAr8SKYJE76IwMZjqgtAQuMJbkzR0W+DS8MIV6CekZg=
 github.com/df-mc/go-playfab/v2 v2.0.2 h1:JqOsrpe0nt6Ni4V2JrdmOAhbBgTm7LBw1ppGXlmknhs=
 github.com/df-mc/go-playfab/v2 v2.0.2/go.mod h1:CS3FV3tJlohvGQiX0IJiaYKOVNfy0p778B84oEVyxlw=
 github.com/df-mc/go-xsapi/v2 v2.0.3 h1:fQLw4k15OinFhagWjbSj0BwQXeDUmY8a1J8yquEod3w=

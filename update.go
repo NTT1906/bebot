@@ -29,7 +29,6 @@ func main() {
 	fmt.Println("\n[1/4] Checking and updating Go dependencies...")
 	directDeps := []string{
 		"github.com/sandertv/gophertunnel@latest",
-		"github.com/sandertv/go-raknet@latest",
 		"github.com/df-mc/go-xsapi/v2@latest",
 		"github.com/google/uuid@latest",
 		"github.com/go-gl/mathgl@latest",
