@@ -534,12 +534,12 @@ func (b *Bot) readPackets(c *minecraft.Conn) error {
 		b.markPacketReceivedDesc(fmt.Sprintf("%T", pk))
 		switch p := pk.(type) {
 		case *packet.Chat:
-			if tracePackets {
+			if tracePackets && config.DebugDumpPacketTextOn(b.cfg) {
 				log.Printf("bebot: Chat author=%q senderID=%q scan=%q redacted=%q\n", p.SignedChat.AuthorName, p.SignedChat.SenderID, p.SignedChat.ScanText, p.SignedChat.RedactedText)
 			}
 			b.handleChatPacket(p)
 		case *packet.Text:
-			if tracePackets {
+			if tracePackets && config.DebugDumpPacketTextOn(b.cfg) {
 				log.Printf("bebot: Text type=%d src=%q msg=%q params=%v\n", p.TextType, p.SourceName, p.Message, p.Parameters)
 			}
 			b.handleTextPacket(p)

@@ -58,6 +58,7 @@ func (b *Bot) configCmd(args []string) {
 		return
 	}
 	b.cfg = cfgCopy
+	debugDumpPacketText.Store(config.DebugDumpPacketTextOn(cfgCopy))
 	cfgPath := b.configPath
 	b.mu.Unlock()
 
@@ -240,6 +241,8 @@ func defaultBoolValue(key string, cfg config.Config) (bool, bool) {
 		return config.PathfindingAllowDiagonalsOn(cfg), true
 	case "behaviour.pathfinding.allow_drops":
 		return config.PathfindingAllowDropsOn(cfg), true
+	case "debug.dump.packet.text":
+		return config.DebugDumpPacketTextOn(cfg), true
 	default:
 		return false, false
 	}

@@ -39,5 +39,12 @@
   },
   "mining": {
     "timeout_sec": 3.0
+  },
+  "debug": {
+    "dump": {
+      "packet": {
+        "text": false
+      }
+    }
   }
 }

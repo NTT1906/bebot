@@ -446,6 +446,7 @@ func New(opts Options) *Bot {
 	b.pathPlanner = pathfind.NewPlanner()
 	pathOpts := pathSearchOptionsFromConfig(opts.Config)
 	b.pathOptions = &pathOpts
+	debugDumpPacketText.Store(config.DebugDumpPacketTextOn(opts.Config))
 	return b
 }
 
@@ -659,9 +660,14 @@ func (b *Bot) Reconnect() {
 	}
 }
 
+var debugDumpPacketText atomic.Bool
+
 // TracePacket logs packet metadata when debug tracing is enabled.
 func TracePacket(header packet.Header, payload []byte, src, dst net.Addr) {
 	if !tracePackets {
+		return
+	}
+	if (header.PacketID == packet.IDText || header.PacketID == packet.IDChat) && !debugDumpPacketText.Load() {
 		return
 	}
 	n := tracedPackets.Add(1)

@@ -138,6 +138,21 @@ const DefaultServerStallThresholdMs = 250
 // DefaultNearestPlayerScanTicks is the fallback interval (in 20 Hz game ticks) between nearest-player scans.
 const DefaultNearestPlayerScanTicks = 5
 
+// DebugPacketDumpConfig configures packet-level debug dumping.
+type DebugPacketDumpConfig struct {
+	Text *bool `json:"text,omitempty" toml:"text,omitempty"`
+}
+
+// DebugDumpConfig groups debug dump toggles.
+type DebugDumpConfig struct {
+	Packet DebugPacketDumpConfig `json:"packet" toml:"packet"`
+}
+
+// DebugConfig configures debug logging and packet dumps.
+type DebugConfig struct {
+	Dump DebugDumpConfig `json:"dump" toml:"dump"`
+}
+
 // Config represents the top-level configuration loaded from config.json or config.toml.
 type Config struct {
 	Version          int    `json:"version" toml:"version"`
@@ -164,6 +179,7 @@ type Config struct {
 		Pathfinding            PathfindingConfig `json:"pathfinding" toml:"pathfinding"`
 	} `json:"behaviour" toml:"behaviour"`
 	Mining MiningConfig `json:"mining" toml:"mining"`
+	Debug  DebugConfig  `json:"debug" toml:"debug"`
 }
 
 // FreeMemAfterJoinOn returns true unless explicitly set to false (defaults to true).
@@ -198,6 +214,15 @@ func DedupBotReplyOn(cfg Config) bool {
 		return true
 	}
 	return *cfg.Behaviour.DedupBotReply
+}
+
+// DebugDumpPacketTextOn reports whether Text/Chat packet dumps should be logged
+// in debug mode. Defaults to false.
+func DebugDumpPacketTextOn(cfg Config) bool {
+	if cfg.Debug.Dump.Packet.Text == nil {
+		return false
+	}
+	return *cfg.Debug.Dump.Packet.Text
 }
 
 // ChunkLoadOn reports whether the chunk cache should be enabled on join.

@@ -558,3 +558,15 @@ dedup-bot-reply = "default"
 			tcfg.Behaviour.WalkSpeed, tcfg.NearestPlayerScanTicks(), DedupBotReplyOn(tcfg))
 	}
 }
+
+func TestDebugDumpPacketTextConfig(t *testing.T) {
+	var zero Config
+	if DebugDumpPacketTextOn(zero) {
+		t.Fatalf("expected DebugDumpPacketTextOn(zero) to default to false")
+	}
+	on := true
+	zero.Debug.Dump.Packet.Text = &on
+	if !DebugDumpPacketTextOn(zero) {
+		t.Fatalf("expected DebugDumpPacketTextOn to return true when enabled")
+	}
+}
