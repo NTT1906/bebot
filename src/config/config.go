@@ -47,17 +47,17 @@ type MineConfig = MiningConfig
 // Zero or negative values fall back to the built-in defaults, so partial
 // overrides are safe. Keep these defaults in sync with pathfind.DefaultWeights.
 type PathfindingWeights struct {
-	WalkCardinal float64 `json:"walk_cardinal" toml:"walk-cardinal"`
-	WalkDiagonal float64 `json:"walk_diagonal" toml:"walk-diagonal"`
-	StepUp       float64 `json:"step_up" toml:"step-up"`
-	Drop1        float64 `json:"drop_1" toml:"drop-1"`
-	Drop2        float64 `json:"drop_2" toml:"drop-2"`
-	Drop3        float64 `json:"drop_3" toml:"drop-3"`
-	WaterPenalty float64 `json:"water_penalty" toml:"water-penalty"`
-	ClimbUp      float64 `json:"climb_up" toml:"climb-up"`
-	ClimbDown    float64 `json:"climb_down" toml:"climb-down"`
-	GapJump      float64 `json:"gap_jump" toml:"gap-jump"`
-	Vertical     float64 `json:"vertical" toml:"vertical"`
+	WalkCardinal float64 `json:"walk_cardinal,omitempty" toml:"walk-cardinal,omitempty"`
+	WalkDiagonal float64 `json:"walk_diagonal,omitempty" toml:"walk-diagonal,omitempty"`
+	StepUp       float64 `json:"step_up,omitempty" toml:"step-up,omitempty"`
+	Drop1        float64 `json:"drop_1,omitempty" toml:"drop-1,omitempty"`
+	Drop2        float64 `json:"drop_2,omitempty" toml:"drop-2,omitempty"`
+	Drop3        float64 `json:"drop_3,omitempty" toml:"drop-3,omitempty"`
+	WaterPenalty float64 `json:"water_penalty,omitempty" toml:"water-penalty,omitempty"`
+	ClimbUp      float64 `json:"climb_up,omitempty" toml:"climb-up,omitempty"`
+	ClimbDown    float64 `json:"climb_down,omitempty" toml:"climb-down,omitempty"`
+	GapJump      float64 `json:"gap_jump,omitempty" toml:"gap-jump,omitempty"`
+	Vertical     float64 `json:"vertical,omitempty" toml:"vertical,omitempty"`
 }
 
 // DefaultPathfindingWeights returns the built-in move costs.
