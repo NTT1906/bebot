@@ -62,7 +62,7 @@ func BuildClassicSkin(path string, armSize uint8) (protocol.Skin, error) {
 		SkinGeometry:              defaultSkinGeometry,
 		GeometryDataEngineVersion: []byte("0.0.0"),
 		ArmSize:                   armSize,
-		Trusted:                   true,
+		Trusted:                   protocol.Option(true),
 	}, nil
 }
 
@@ -124,7 +124,7 @@ func BuildPackSkin(folder, skinID string) (protocol.Skin, error) {
 		SkinGeometry:              geometry,
 		GeometryDataEngineVersion: geoVersion,
 		ArmSize:                   protocol.ArmSizeSlim,
-		Trusted:                   true,
+		Trusted:                   protocol.Option(true),
 	}, nil
 }
 
