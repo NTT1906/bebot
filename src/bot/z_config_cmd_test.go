@@ -64,4 +64,20 @@ func TestConfigCmdGetSetAndPersist(t *testing.T) {
 	if !strings.Contains(replies[len(replies)-1], "behaviour.chunk_load = <default: false>") {
 		t.Fatalf("expected <default: false> for unset chunk_load, got %q", replies[len(replies)-1])
 	}
+
+	// Reset fields via magic keywords "~", "default", "def"
+	b.command("cfg behaviour.dedup_bot_reply false")
+	b.command("cfg behaviour.dedup_bot_reply ~")
+	if b.cfg.Behaviour.DedupBotReply != nil || replies[len(replies)-1] != "[Config] behaviour.dedup_bot_reply = <default: true> (saved)" {
+		t.Fatalf("expected ~ to reset dedup_bot_reply to nil/<default: true>, got ptr=%v reply=%q", b.cfg.Behaviour.DedupBotReply, replies[len(replies)-1])
+	}
+	b.command("cfg mining.timeout_sec default")
+	if b.cfg.Mining.TimeoutSec != 3.0 {
+		t.Fatalf("expected mining.timeout_sec default=3.0, got %v", b.cfg.Mining.TimeoutSec)
+	}
+	b.command("cfg behaviour.nearest_player_scan_ticks 12")
+	b.command("cfg behaviour.nearest_player_scan_ticks def")
+	if b.cfg.Behaviour.NearestPlayerScanTicks != config.DefaultNearestPlayerScanTicks {
+		t.Fatalf("expected def to reset nearest_player_scan_ticks to %d, got %d", config.DefaultNearestPlayerScanTicks, b.cfg.Behaviour.NearestPlayerScanTicks)
+	}
 }

@@ -493,3 +493,68 @@ func TestDedupBotReplyConfig(t *testing.T) {
 		t.Fatalf("expected DedupBotReplyOn to return false when explicitly disabled")
 	}
 }
+
+func TestLoadConfig_DefaultKeywords(t *testing.T) {
+	tmpDir := t.TempDir()
+
+	// JSON with "default", "def", and "~" (plus superuser literally "def" preserved)
+	jsonPath := filepath.Join(tmpDir, "config.json")
+	rawJSON := `{
+  "version": 2,
+  "superuser": "def",
+  "server": { "host": "127.0.0.1", "port": 19132 },
+  "behaviour": {
+    "walk_speed": "default",
+    "nearest_player_scan_ticks": "~",
+    "dedup_bot_reply": "def",
+    "pathfinding": {
+      "allow_diagonals": "~",
+      "weights": { "step_up": "default" }
+    }
+  },
+  "mining": { "timeout_sec": "def" }
+}`
+	if err := os.WriteFile(jsonPath, []byte(rawJSON), 0644); err != nil {
+		t.Fatalf("write json: %v", err)
+	}
+	cfg, err := LoadConfig(jsonPath)
+	if err != nil {
+		t.Fatalf("LoadConfig JSON failed: %v", err)
+	}
+	if cfg.Superuser != "def" {
+		t.Fatalf("expected string superuser 'def' preserved, got %q", cfg.Superuser)
+	}
+	if cfg.Behaviour.WalkSpeed != 0.15 || cfg.NearestPlayerScanTicks() != DefaultNearestPlayerScanTicks || cfg.Mining.TimeoutSec != 3.0 {
+		t.Fatalf("unexpected defaults from JSON keywords: walk=%v scan=%d timeout=%v",
+			cfg.Behaviour.WalkSpeed, cfg.NearestPlayerScanTicks(), cfg.Mining.TimeoutSec)
+	}
+	if !DedupBotReplyOn(cfg) || PathfindingAllowDiagonalsOn(cfg) {
+		t.Fatalf("unexpected bool defaults: dedup=%v diag=%v", DedupBotReplyOn(cfg), PathfindingAllowDiagonalsOn(cfg))
+	}
+
+	// TOML with "default", "def", and "~"
+	tomlPath := filepath.Join(tmpDir, "config.toml")
+	rawTOML := `version = 2
+superuser = "Tester"
+
+[server]
+host = "127.0.0.1"
+port = 19132
+
+[behaviour]
+walk-speed = "~"
+nearest-player-scan-ticks = "def"
+dedup-bot-reply = "default"
+`
+	if err := os.WriteFile(tomlPath, []byte(rawTOML), 0644); err != nil {
+		t.Fatalf("write toml: %v", err)
+	}
+	tcfg, err := LoadConfig(tomlPath)
+	if err != nil {
+		t.Fatalf("LoadConfig TOML failed: %v", err)
+	}
+	if tcfg.Behaviour.WalkSpeed != 0.15 || tcfg.NearestPlayerScanTicks() != DefaultNearestPlayerScanTicks || !DedupBotReplyOn(tcfg) {
+		t.Fatalf("unexpected defaults from TOML keywords: walk=%v scan=%d dedup=%v",
+			tcfg.Behaviour.WalkSpeed, tcfg.NearestPlayerScanTicks(), DedupBotReplyOn(tcfg))
+	}
+}

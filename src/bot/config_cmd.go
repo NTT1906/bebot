@@ -52,7 +52,7 @@ func (b *Bot) configCmd(args []string) {
 		b.reply(fmt.Sprintf("[Config] %v", err))
 		return
 	}
-	if err := setConfigField(fv, rawVal); err != nil {
+	if err := setConfigField(key, fv, rawVal); err != nil {
 		b.mu.Unlock()
 		b.reply(fmt.Sprintf("[Config] invalid value for %s: %v", key, err))
 		return
@@ -116,7 +116,14 @@ func lookupConfigField(v reflect.Value, dottedKey string) (reflect.Value, error)
 	return cur, nil
 }
 
-func setConfigField(fv reflect.Value, raw string) error {
+func setConfigField(key string, fv reflect.Value, raw string) error {
+	if fv.Kind() != reflect.String && config.IsDefaultKeyword(raw) {
+		if fv.Kind() == reflect.Pointer {
+			fv.Set(reflect.Zero(fv.Type()))
+			return nil
+		}
+		return resetNumericDefault(key, fv)
+	}
 	if fv.Kind() == reflect.Pointer && fv.Type().Elem().Kind() == reflect.Bool {
 		b, err := strconv.ParseBool(strings.TrimSpace(raw))
 		if err != nil {
@@ -152,6 +159,62 @@ func setConfigField(fv reflect.Value, raw string) error {
 		return fmt.Errorf("field type %s cannot be set directly", fv.Type())
 	}
 	return nil
+}
+
+func resetNumericDefault(key string, fv reflect.Value) error {
+	norm := strings.ToLower(strings.ReplaceAll(key, "-", "_"))
+	w := config.DefaultPathfindingWeights()
+	switch fv.Kind() {
+	case reflect.Int, reflect.Int32, reflect.Int64:
+		var def int64
+		switch norm {
+		case "behaviour.render_distance":
+			def = config.DefaultRenderDistance
+		case "behaviour.server_stall_threshold_ms":
+			def = config.DefaultServerStallThresholdMs
+		case "behaviour.nearest_player_scan_ticks":
+			def = config.DefaultNearestPlayerScanTicks
+		case "behaviour.reconnect_base_delay_ms":
+			def = 5000
+		}
+		fv.SetInt(def)
+		return nil
+	case reflect.Float32, reflect.Float64:
+		var def float64
+		switch norm {
+		case "behaviour.walk_speed":
+			def = 0.15
+		case "mining.timeout_sec":
+			def = 3.0
+		case "behaviour.pathfinding.weights.walk_cardinal":
+			def = w.WalkCardinal
+		case "behaviour.pathfinding.weights.walk_diagonal":
+			def = w.WalkDiagonal
+		case "behaviour.pathfinding.weights.step_up":
+			def = w.StepUp
+		case "behaviour.pathfinding.weights.drop_1":
+			def = w.Drop1
+		case "behaviour.pathfinding.weights.drop_2":
+			def = w.Drop2
+		case "behaviour.pathfinding.weights.drop_3":
+			def = w.Drop3
+		case "behaviour.pathfinding.weights.water_penalty":
+			def = w.WaterPenalty
+		case "behaviour.pathfinding.weights.climb_up":
+			def = w.ClimbUp
+		case "behaviour.pathfinding.weights.climb_down":
+			def = w.ClimbDown
+		case "behaviour.pathfinding.weights.vertical":
+			def = w.Vertical
+		}
+		fv.SetFloat(def)
+		return nil
+	case reflect.Bool:
+		fv.SetBool(false)
+		return nil
+	default:
+		return fmt.Errorf("field type %s cannot be reset to default", fv.Type())
+	}
 }
 
 func defaultBoolValue(key string, cfg config.Config) (bool, bool) {

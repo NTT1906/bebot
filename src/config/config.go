@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"time"
 
@@ -313,6 +314,52 @@ type legacyConfig struct {
 	Mine      MiningConfig    `json:"mine" toml:"mine"`
 }
 
+// IsDefaultKeyword reports whether s is one of the magic default keywords ("default", "def", "~").
+func IsDefaultKeyword(s string) bool {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "default", "def", "~":
+		return true
+	default:
+		return false
+	}
+}
+
+func stripDefaultKeywords(m map[string]any, t reflect.Type) map[string]any {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t.Kind() != reflect.Struct {
+		return m
+	}
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		var fieldType reflect.Type
+		for i := 0; i < t.NumField(); i++ {
+			sf := t.Field(i)
+			jn := strings.Split(sf.Tag.Get("json"), ",")[0]
+			tn := strings.Split(sf.Tag.Get("toml"), ",")[0]
+			if strings.EqualFold(k, jn) || (tn != "" && strings.EqualFold(k, tn)) || strings.EqualFold(k, sf.Name) {
+				fieldType = sf.Type
+				break
+			}
+		}
+		if fieldType != nil {
+			ft := fieldType
+			for ft.Kind() == reflect.Pointer {
+				ft = ft.Elem()
+			}
+			if str, ok := v.(string); ok && ft.Kind() != reflect.String && IsDefaultKeyword(str) {
+				continue
+			}
+			if sub, ok := v.(map[string]any); ok && ft.Kind() == reflect.Struct {
+				v = stripDefaultKeywords(sub, ft)
+			}
+		}
+		out[k] = v
+	}
+	return out
+}
+
 // LoadConfig reads config from a JSON or TOML file, validating schema and performing version migrations if needed.
 func LoadConfig(path string) (Config, error) {
 	var cfg Config
@@ -322,10 +369,24 @@ func LoadConfig(path string) (Config, error) {
 	}
 	isTOML := strings.HasSuffix(strings.ToLower(path), ".toml")
 	if isTOML {
+		var rawMap map[string]any
+		if tree, err := toml.LoadBytes(b); err == nil {
+			rawMap = stripDefaultKeywords(tree.ToMap(), reflect.TypeOf(cfg))
+			if cleanBytes, merr := toml.Marshal(rawMap); merr == nil {
+				b = cleanBytes
+			}
+		}
 		if err := toml.Unmarshal(b, &cfg); err != nil {
 			return cfg, err
 		}
 	} else {
+		var rawMap map[string]any
+		if err := json.Unmarshal(b, &rawMap); err == nil && rawMap != nil {
+			rawMap = stripDefaultKeywords(rawMap, reflect.TypeOf(cfg))
+			if cleanBytes, merr := json.Marshal(rawMap); merr == nil {
+				b = cleanBytes
+			}
+		}
 		if err := json.Unmarshal(b, &cfg); err != nil {
 			return cfg, err
 		}
