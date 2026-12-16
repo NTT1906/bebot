@@ -440,3 +440,44 @@ func TestPathfindingConfigParsingAndWeights(t *testing.T) {
 		t.Errorf("explicit water penalty should be kept, got %v", w.WaterPenalty)
 	}
 }
+
+func TestNearestPlayerScanTicksConfig(t *testing.T) {
+	var zero Config
+	if got := zero.NearestPlayerScanTicks(); got != DefaultNearestPlayerScanTicks {
+		t.Fatalf("zero Config.NearestPlayerScanTicks() = %d, want %d", got, DefaultNearestPlayerScanTicks)
+	}
+
+	tmpDir := t.TempDir()
+	configPath := filepath.Join(tmpDir, "config.json")
+	rawDefault := `{
+  "version": 2,
+  "server": { "host": "127.0.0.1", "port": 19132 }
+}`
+	if err := os.WriteFile(configPath, []byte(rawDefault), 0644); err != nil {
+		t.Fatalf("failed to write config: %v", err)
+	}
+	cfg, err := LoadConfig(configPath)
+	if err != nil {
+		t.Fatalf("LoadConfig failed: %v", err)
+	}
+	if cfg.Behaviour.NearestPlayerScanTicks != DefaultNearestPlayerScanTicks || cfg.NearestPlayerScanTicks() != DefaultNearestPlayerScanTicks {
+		t.Fatalf("expected default %d, got field=%d method=%d",
+			DefaultNearestPlayerScanTicks, cfg.Behaviour.NearestPlayerScanTicks, cfg.NearestPlayerScanTicks())
+	}
+
+	rawCustom := `{
+  "version": 2,
+  "server": { "host": "127.0.0.1", "port": 19132 },
+  "behaviour": { "nearest_player_scan_ticks": 1 }
+}`
+	if err := os.WriteFile(configPath, []byte(rawCustom), 0644); err != nil {
+		t.Fatalf("failed to write config: %v", err)
+	}
+	cfg, err = LoadConfig(configPath)
+	if err != nil {
+		t.Fatalf("LoadConfig failed: %v", err)
+	}
+	if cfg.NearestPlayerScanTicks() != 1 {
+		t.Fatalf("expected custom nearest_player_scan_ticks=1, got %d", cfg.NearestPlayerScanTicks())
+	}
+}
