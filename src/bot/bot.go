@@ -118,6 +118,8 @@ type Bot struct {
 	followTarget, mimicTarget    string
 	lookAtTarget                 string
 	lookAtPos                    *mgl32.Vec3
+	nearestLookAtKey             string
+	nearestLookAtNextTick        uint64
 	moveTarget                   mgl32.Vec3
 	spawnPos                     protocol.BlockPos
 	isSleeping                   bool

@@ -14,6 +14,7 @@
     "render_distance": 4,
     "reconnect_base_delay_ms": 5000,
     "server_stall_threshold_ms": 250,
+    "nearest_player_scan_ticks": 5,
     "palette_load": true,
     "chunk_load": false,
     "pathfinding": {

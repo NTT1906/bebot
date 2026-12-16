@@ -204,21 +204,39 @@ func (b *Bot) moveTick(c *minecraft.Conn, jump bool) protocol.InputFlags {
 		case modeLookAt:
 			lookup = b.lookAtTarget
 		}
-		if b.mode == modeLookAt && lookup == "" {
-			nearestDistance := float32(math.MaxFloat32)
-			for _, candidate := range b.players {
-				if !candidate.online || candidate.id == 0 {
-					continue
-				}
-				d := candidate.position.Sub(b.pos)
-				distance := d.Dot(d)
-				if distance < nearestDistance {
-					nearestDistance = distance
-					targetPlayer = candidate
+		if b.mode == modeLookAt && lookup == "" && b.lookAtPos == nil {
+			needScan := b.tick >= b.nearestLookAtNextTick
+			if !needScan && b.nearestLookAtKey != "" {
+				if cached, ok := b.players[b.nearestLookAtKey]; ok && cached.online && cached.id != 0 {
+					targetPlayer = cached
+				} else {
+					needScan = true
 				}
 			}
+			if needScan {
+				nearestDistance := float32(math.MaxFloat32)
+				nearestKey := ""
+				for key, candidate := range b.players {
+					if !candidate.online || candidate.id == 0 {
+						continue
+					}
+					d := candidate.position.Sub(b.pos)
+					distance := d.Dot(d)
+					if distance < nearestDistance {
+						nearestDistance = distance
+						targetPlayer = candidate
+						nearestKey = key
+					}
+				}
+				b.nearestLookAtKey = nearestKey
+				b.nearestLookAtNextTick = b.tick + uint64(b.cfg.NearestPlayerScanTicks())
+			}
 		} else {
-			targetPlayer = b.players[strings.ToLower(lookup)]
+			b.nearestLookAtKey = ""
+			b.nearestLookAtNextTick = 0
+			if lookup != "" {
+				targetPlayer = b.players[strings.ToLower(lookup)]
+			}
 		}
 		if b.mode == modeLookAt && b.lookAtPos != nil {
 			targetPlayer = player{position: *b.lookAtPos, id: 1}

@@ -18,6 +18,7 @@ reconnect-base-delay-ms = 5000
 walk-speed = 0.15
 render-distance = 4
 server-stall-threshold-ms = 250
+nearest-player-scan-ticks = 5
 palette-load = true
 chunk-load = false
 

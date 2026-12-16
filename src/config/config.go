@@ -128,6 +128,9 @@ const DefaultRenderDistance = 4
 // DefaultServerStallThresholdMs is the fallback duration without server packets before considering the server stalled.
 const DefaultServerStallThresholdMs = 250
 
+// DefaultNearestPlayerScanTicks is the fallback interval (in 20 Hz game ticks) between nearest-player scans.
+const DefaultNearestPlayerScanTicks = 5
+
 // Config represents the top-level configuration loaded from config.json or config.toml.
 type Config struct {
 	Version          int    `json:"version" toml:"version"`
@@ -147,6 +150,7 @@ type Config struct {
 		RenderDistance         int32             `json:"render_distance" toml:"render-distance"`
 		ReconnectBaseDelayMs   int               `json:"reconnect_base_delay_ms" toml:"reconnect-base-delay-ms"`
 		ServerStallThresholdMs int               `json:"server_stall_threshold_ms" toml:"server-stall-threshold-ms"`
+		NearestPlayerScanTicks int               `json:"nearest_player_scan_ticks" toml:"nearest-player-scan-ticks"`
 		PaletteLoad            *bool             `json:"palette_load,omitempty" toml:"palette-load,omitempty"`
 		ChunkLoad              *bool             `json:"chunk_load,omitempty" toml:"chunk-load,omitempty"`
 		Pathfinding            PathfindingConfig `json:"pathfinding" toml:"pathfinding"`
@@ -225,6 +229,15 @@ func (cfg Config) ServerStallThreshold() time.Duration {
 		ms = DefaultServerStallThresholdMs
 	}
 	return time.Duration(ms) * time.Millisecond
+}
+
+// NearestPlayerScanTicks returns the configured interval in 20 Hz game ticks between nearest-player scans.
+func (cfg Config) NearestPlayerScanTicks() int {
+	ticks := cfg.Behaviour.NearestPlayerScanTicks
+	if ticks <= 0 {
+		return DefaultNearestPlayerScanTicks
+	}
+	return ticks
 }
 
 // RenderDistance returns the configured chunk radius, falling back to DefaultRenderDistance if <= 0.
@@ -365,6 +378,9 @@ func LoadConfig(path string) (Config, error) {
 	}
 	if cfg.Behaviour.ServerStallThresholdMs <= 0 {
 		cfg.Behaviour.ServerStallThresholdMs = DefaultServerStallThresholdMs
+	}
+	if cfg.Behaviour.NearestPlayerScanTicks <= 0 {
+		cfg.Behaviour.NearestPlayerScanTicks = DefaultNearestPlayerScanTicks
 	}
 	if cfg.Behaviour.WalkSpeed <= 0 {
 		cfg.Behaviour.WalkSpeed = 0.15
