@@ -548,3 +548,77 @@ func TestPlan_LadderStepOffOntoPlatform(t *testing.T) {
 		t.Errorf("expected last move to reach goal %v, got %v", goal, lastMove.To)
 	}
 }
+
+func TestPlan_GapJump1And2Blocks(t *testing.T) {
+	planner := NewPlanner()
+	opts := DefaultSearchOptions()
+
+	// 1-block gap: stand at (0, 64, 0), air gap at (1, 63, 0), land at (2, 64, 0)
+	w1 := newMockWorld()
+	w1.set(0, 63, 0, BlockSolid)
+	w1.set(2, 63, 0, BlockSolid)
+	res, ok := planner.Plan(w1, protocol.BlockPos{0, 64, 0}, protocol.BlockPos{2, 64, 0}, opts)
+	if !ok || len(res.Moves) != 1 || res.Moves[0].Type != MoveGapJump {
+		t.Fatalf("expected 1-block MoveGapJump, got ok=%v moves=%+v", ok, res.Moves)
+	}
+
+	// 2-block gap: stand at (0, 64, 0), air gap at x=1,2, land at (3, 64, 0)
+	w2 := newMockWorld()
+	w2.set(0, 63, 0, BlockSolid)
+	w2.set(3, 63, 0, BlockSolid)
+	res, ok = planner.Plan(w2, protocol.BlockPos{0, 64, 0}, protocol.BlockPos{3, 64, 0}, opts)
+	if !ok || len(res.Moves) != 1 || res.Moves[0].Type != MoveGapJump {
+		t.Fatalf("expected 2-block MoveGapJump, got ok=%v moves=%+v", ok, res.Moves)
+	}
+
+	// 3-block gap should NOT be jumped
+	w3 := newMockWorld()
+	w3.set(0, 63, 0, BlockSolid)
+	w3.set(4, 63, 0, BlockSolid)
+	_, ok = planner.Plan(w3, protocol.BlockPos{0, 64, 0}, protocol.BlockPos{4, 64, 0}, opts)
+	if ok {
+		t.Fatalf("expected 3-block gap to be unreachable")
+	}
+
+	// Blocked headroom (ceiling at Y=66 over gap) should NOT be jumped
+	wLow := newMockWorld()
+	wLow.set(0, 63, 0, BlockSolid)
+	wLow.set(2, 63, 0, BlockSolid)
+	wLow.set(1, 66, 0, BlockSolid)
+	_, ok = planner.Plan(wLow, protocol.BlockPos{0, 64, 0}, protocol.BlockPos{2, 64, 0}, opts)
+	if ok {
+		t.Fatalf("expected gap with low ceiling (Y+2 solid) to be rejected")
+	}
+
+	// Water in gap (not pure air) should NOT be jumped as MoveGapJump
+	wWater := newMockWorld()
+	wWater.set(0, 63, 0, BlockSolid)
+	wWater.set(1, 64, 0, BlockLiquidWater)
+	wWater.set(2, 63, 0, BlockSolid)
+	res, ok = planner.Plan(wWater, protocol.BlockPos{0, 64, 0}, protocol.BlockPos{2, 64, 0}, opts)
+	if ok && len(res.Moves) > 0 && res.Moves[0].Type == MoveGapJump {
+		t.Fatalf("expected water in gap to not use MoveGapJump")
+	}
+}
+
+func TestPlan_GapJumpHighWeightPrefersDetour(t *testing.T) {
+	w := newMockWorld()
+	// Direct path has 1-block gap at x=1
+	w.set(0, 63, 0, BlockSolid)
+	w.set(2, 63, 0, BlockSolid)
+	// Safe 4-step walk detour around z=1 (cost 4.0 << GapJump 12.0)
+	w.set(0, 63, 1, BlockSolid)
+	w.set(1, 63, 1, BlockSolid)
+	w.set(2, 63, 1, BlockSolid)
+
+	planner := NewPlanner()
+	res, ok := planner.Plan(w, protocol.BlockPos{0, 64, 0}, protocol.BlockPos{2, 64, 0}, DefaultSearchOptions())
+	if !ok {
+		t.Fatalf("expected detour path to succeed")
+	}
+	for _, m := range res.Moves {
+		if m.Type == MoveGapJump {
+			t.Fatalf("expected high-weight gap jump to be avoided when detour exists, got %+v", res.Moves)
+		}
+	}
+}

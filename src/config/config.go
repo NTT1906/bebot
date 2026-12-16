@@ -56,6 +56,7 @@ type PathfindingWeights struct {
 	WaterPenalty float64 `json:"water_penalty" toml:"water-penalty"`
 	ClimbUp      float64 `json:"climb_up" toml:"climb-up"`
 	ClimbDown    float64 `json:"climb_down" toml:"climb-down"`
+	GapJump      float64 `json:"gap_jump" toml:"gap-jump"`
 	Vertical     float64 `json:"vertical" toml:"vertical"`
 }
 
@@ -71,6 +72,7 @@ func DefaultPathfindingWeights() PathfindingWeights {
 		WaterPenalty: 0.20,
 		ClimbUp:      1.20,
 		ClimbDown:    1.00,
+		GapJump:      12.0,
 		Vertical:     1.20,
 	}
 }
@@ -105,6 +107,9 @@ func (w PathfindingWeights) Sanitized() PathfindingWeights {
 	if w.ClimbDown <= 0 {
 		w.ClimbDown = d.ClimbDown
 	}
+	if w.GapJump <= 0 {
+		w.GapJump = d.GapJump
+	}
 	if w.Vertical <= 0 {
 		w.Vertical = d.Vertical
 	}
@@ -120,6 +125,7 @@ type PathfindingConfig struct {
 	TimeoutMs      int                `json:"timeout_ms,omitempty" toml:"timeout-ms,omitempty"`
 	AllowDiagonals *bool              `json:"allow_diagonals,omitempty" toml:"allow-diagonals,omitempty"`
 	AllowDrops     *bool              `json:"allow_drops,omitempty" toml:"allow-drops,omitempty"`
+	AllowGapJumps  *bool              `json:"allow_gap_jumps,omitempty" toml:"allow-gap-jumps,omitempty"`
 	Weights        PathfindingWeights `json:"weights" toml:"weights"`
 }
 
@@ -227,6 +233,16 @@ func PathfindingAllowDiagonalsOn(cfg Config) bool {
 // Defaults to the pathfinding package default (true).
 func PathfindingAllowDropsOn(cfg Config) bool {
 	v := cfg.Behaviour.Pathfinding.AllowDrops
+	if v == nil {
+		return true
+	}
+	return *v
+}
+
+// PathfindingAllowGapJumpsOn reports whether 1-2 block gap jumps are allowed.
+// Defaults to true.
+func PathfindingAllowGapJumpsOn(cfg Config) bool {
+	v := cfg.Behaviour.Pathfinding.AllowGapJumps
 	if v == nil {
 		return true
 	}

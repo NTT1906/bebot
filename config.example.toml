@@ -29,6 +29,7 @@ max-nodes = 5000
 timeout-ms = 50
 allow-diagonals = false
 allow-drops = true
+allow-gap-jumps = true
 
 [behaviour.pathfinding.weights]
 walk-cardinal = 1.0

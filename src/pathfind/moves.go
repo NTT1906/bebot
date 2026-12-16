@@ -15,6 +15,7 @@ const (
 	CostWaterPenalty = 0.20  // Mild swimming drag penalty (prefers short water shortcuts over land detours)
 	CostClimbUp      = 1.20  // Ascending ladder, vine, scaffolding, or water pillar
 	CostClimbDown    = 1.00  // Descending ladder, vine, scaffolding, or water pillar
+	CostGapJump      = 12.00 // High cost for 1-2 block gap jumps so normal detours are strongly preferred
 )
 
 // cardinalOffsets define the 4 horizontal cardinal directions.
@@ -69,8 +70,8 @@ func GetNeighbors(w WorldView, curr protocol.BlockPos, opts SearchOptions) []Mov
 	costs := opts.Weights.normalized()
 
 	// Pre-allocate buffer for maximum expected transitions:
-	// 2 vertical climb + 4 cardinal + 4 diagonal + 4 step-up + 12 drops = 26 moves
-	moves := make([]Move, 0, 26)
+	// 2 vertical climb + 4 cardinal + 4 diagonal + 4 step-up + 12 drops + 8 gap jumps = 34 moves
+	moves := make([]Move, 0, 34)
 
 	currX := curr.X()
 	currY := curr.Y()
@@ -258,6 +259,57 @@ func GetNeighbors(w WorldView, curr protocol.BlockPos, opts SearchOptions) []Mov
 					Type: MoveWalkDiagonal,
 					Cost: cost,
 				})
+			}
+		}
+	}
+
+	// -------------------------------------------------------------------------
+	// 3. 1-2 Block Gap Jumps (Cardinal, Last-Resort High Cost)
+	// -------------------------------------------------------------------------
+	if opts.AllowGapJumps && currFeet == BlockAir &&
+		w.GetBlockType(protocol.BlockPos{currX, currY + 2, currZ}) == BlockAir {
+		for _, off := range cardinalOffsets {
+			dx, dz := off[0], off[1]
+			// Must actually be a gap at k=1 (non-standable floor at currY-1).
+			gap1Floor := w.GetBlockType(protocol.BlockPos{currX + dx, currY - 1, currZ + dz})
+			if isStandableSurface(gap1Floor) {
+				continue
+			}
+
+			for gap := int32(1); gap <= 2; gap++ {
+				// Every block across the gap (feet, head, jump headroom) must be pure air.
+				airClear := true
+				for k := int32(1); k <= gap; k++ {
+					gx, gz := currX+k*dx, currZ+k*dz
+					if w.GetBlockType(protocol.BlockPos{gx, currY, gz}) != BlockAir ||
+						w.GetBlockType(protocol.BlockPos{gx, currY + 1, gz}) != BlockAir ||
+						w.GetBlockType(protocol.BlockPos{gx, currY + 2, gz}) != BlockAir {
+						airClear = false
+						break
+					}
+				}
+				if !airClear {
+					break
+				}
+
+				lx, lz := currX+(gap+1)*dx, currZ+(gap+1)*dz
+				landing := protocol.BlockPos{lx, currY, lz}
+				if w.GetBlockType(landing) == BlockAir &&
+					w.GetBlockType(protocol.BlockPos{lx, currY + 1, lz}) == BlockAir &&
+					w.GetBlockType(protocol.BlockPos{lx, currY + 2, lz}) == BlockAir &&
+					isStandingPosValid(w, landing) {
+					cost := costs.GapJump
+					if gap == 2 {
+						cost = costs.GapJump * 1.5
+					}
+					moves = append(moves, Move{
+						From: curr,
+						To:   landing,
+						Type: MoveGapJump,
+						Cost: cost,
+					})
+					break // Prefer landing on 1-block gap if available rather than jumping past it
+				}
 			}
 		}
 	}

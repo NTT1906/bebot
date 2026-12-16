@@ -39,6 +39,7 @@ const (
 	MoveDropDown
 	MoveClimbUp
 	MoveClimbDown
+	MoveGapJump
 )
 
 // String returns human-readable name of the move type.
@@ -56,6 +57,8 @@ func (m MoveType) String() string {
 		return "ClimbUp"
 	case MoveClimbDown:
 		return "ClimbDown"
+	case MoveGapJump:
+		return "GapJump"
 	default:
 		return "Unknown"
 	}
@@ -89,6 +92,7 @@ type Weights struct {
 	WaterPenalty float64 // Extra cost for passing through water
 	ClimbUp      float64 // Climbing up ladder, vine, scaffolding, or water pillar
 	ClimbDown    float64 // Climbing down ladder, vine, scaffolding, or water pillar
+	GapJump      float64 // Jumping across a 1-2 block air gap (high weight: last resort)
 	Vertical     float64 // Vertical cost factor in the distance heuristic
 }
 
@@ -104,6 +108,7 @@ func DefaultWeights() Weights {
 		WaterPenalty: CostWaterPenalty,
 		ClimbUp:      CostClimbUp,
 		ClimbDown:    CostClimbDown,
+		GapJump:      CostGapJump,
 		Vertical:     DefaultVerticalCost,
 	}
 }
@@ -138,6 +143,9 @@ func (w Weights) normalized() Weights {
 	if w.ClimbDown <= 0 {
 		w.ClimbDown = d.ClimbDown
 	}
+	if w.GapJump <= 0 {
+		w.GapJump = d.GapJump
+	}
 	if w.Vertical <= 0 {
 		w.Vertical = d.Vertical
 	}
@@ -150,6 +158,7 @@ type SearchOptions struct {
 	Timeout        time.Duration // Time budget for the search (default 50ms)
 	AllowDiagonals bool          // Allow diagonal horizontal walking (default false)
 	AllowDrops     bool          // Allow -1..-3 Y drops off ledges (default true)
+	AllowGapJumps  bool          // Allow 1-2 block gap jumps when no walk path exists (default true)
 	Weights        Weights       // Movement costs; zero values use defaults
 }
 
@@ -172,6 +181,7 @@ func DefaultSearchOptions() SearchOptions {
 		Timeout:        50 * time.Millisecond,
 		AllowDiagonals: false, // Cardinal-only navigation prevents 0.6x0.6 bounding box from cutting into wall corners
 		AllowDrops:     true,
+		AllowGapJumps:  true,
 		Weights:        DefaultWeights(),
 	}
 }

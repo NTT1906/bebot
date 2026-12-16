@@ -202,6 +202,7 @@ func (b *Bot) stopPath() bool {
 	b.pathStuckTicks = 0
 	b.pathNodeTicks = 0
 	b.pathReplanCount = 0
+	b.pathGapJumpSprint = false
 	if b.mode == modeMoving && wasActive {
 		b.mode = modeIdle
 		b.moving = false
@@ -316,12 +317,17 @@ func (b *Bot) pathFollowTick(c *minecraft.Conn) (jump bool, replyMsg string) {
 	isStepUpMove := false
 	isClimbUpMove := false
 	isClimbDownMove := false
+	isGapJumpMove := false
+	var curMove pathfind.Move
 	if b.pathIndex > 0 && b.pathIndex-1 < len(b.pathMoves) {
-		mType := b.pathMoves[b.pathIndex-1].Type
+		curMove = b.pathMoves[b.pathIndex-1]
+		mType := curMove.Type
 		isStepUpMove = mType == pathfind.MoveStepUp
 		isClimbUpMove = mType == pathfind.MoveClimbUp
 		isClimbDownMove = mType == pathfind.MoveClimbDown
+		isGapJumpMove = mType == pathfind.MoveGapJump
 	}
+	b.pathGapJumpSprint = isGapJumpMove && b.canGapJumpLocked()
 
 	curFeet := vec3ToBlockPos(b.pos)
 	curFeetType := b.getBlockTypeLocked(curFeet)
@@ -377,6 +383,17 @@ func (b *Bot) pathFollowTick(c *minecraft.Conn) (jump bool, replyMsg string) {
 	isHigherWP := float32(curWP.Y())+eyeOff > b.pos.Y()+0.3
 	if (isStepUpMove || isClimbUpMove || isHigherWP) && (hDist <= 1.25 || isClimbUpMove) {
 		jump = true
+	}
+	if isGapJumpMove && b.canGapJumpLocked() {
+		fromCenterX := float32(curMove.From.X()) + 0.5
+		fromCenterZ := float32(curMove.From.Z()) + 0.5
+		fx := b.pos.X() - fromCenterX
+		fz := b.pos.Z() - fromCenterZ
+		fromDist := float32(math.Sqrt(float64(fx*fx + fz*fz)))
+		// Trigger jump as the bot approaches/leaves the takeoff block edge at takeoff elevation.
+		if fromDist >= 0.25 && math.Abs(float64(b.pos.Y()-(float32(curMove.From.Y())+eyeOff))) < 0.35 {
+			jump = true
+		}
 	}
 
 	// In-water buoyancy & climbable hold: jump continuously to climb up ladder/vine/scaffolding or swim at surface

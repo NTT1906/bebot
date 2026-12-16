@@ -228,6 +228,9 @@ type Bot struct {
 	mineBreakInitialKnown        bool
 	mineWaitingForBlocks         bool
 	lastPacketTime               atomic.Int64
+	pathGapJumpSprint            bool
+	hunger                       float32
+	hungerKnown                  bool
 	stallTicks                   int
 	bundleTestActive             bool
 	bundleTestCancel             context.CancelFunc
@@ -263,13 +266,35 @@ type Bot struct {
 	pathOptions       *pathfind.SearchOptions
 }
 
+// canGapJumpLocked reports whether the bot has enough hunger/stamina (> 6)
+// or is in Creative mode to sprint-jump across 1-2 block gaps.
+// Caller must hold b.mu.
+func (b *Bot) canGapJumpLocked() bool {
+	if b.gameMode == 1 || b.gameMode == 4 {
+		return true
+	}
+	if !b.hungerKnown {
+		return true
+	}
+	return b.hunger > 6.0
+}
+
 // pathSearchOptions returns the configured A* search options, falling back to
 // built-in defaults for bots constructed without a config (e.g. unit tests).
 func (b *Bot) pathSearchOptions() pathfind.SearchOptions {
+	var opts pathfind.SearchOptions
 	if b.pathOptions == nil {
-		return pathfind.DefaultSearchOptions()
+		opts = pathfind.DefaultSearchOptions()
+	} else {
+		opts = *b.pathOptions
 	}
-	return *b.pathOptions
+	b.mu.Lock()
+	canJump := b.canGapJumpLocked()
+	b.mu.Unlock()
+	if !canJump {
+		opts.AllowGapJumps = false
+	}
+	return opts
 }
 
 // pathSearchOptionsFromConfig converts behaviour.pathfinding into engine options.
@@ -288,6 +313,9 @@ func pathSearchOptionsFromConfig(cfg config.Config) pathfind.SearchOptions {
 	if pf.AllowDrops != nil {
 		opts.AllowDrops = *pf.AllowDrops
 	}
+	if pf.AllowGapJumps != nil {
+		opts.AllowGapJumps = *pf.AllowGapJumps
+	}
 
 	w := pf.Weights.Sanitized()
 	opts.Weights = pathfind.Weights{
@@ -300,6 +328,7 @@ func pathSearchOptionsFromConfig(cfg config.Config) pathfind.SearchOptions {
 		WaterPenalty: w.WaterPenalty,
 		ClimbUp:      w.ClimbUp,
 		ClimbDown:    w.ClimbDown,
+		GapJump:      w.GapJump,
 		Vertical:     w.Vertical,
 	}
 	return opts

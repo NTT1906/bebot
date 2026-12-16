@@ -961,3 +961,24 @@ func TestClimbWaypointRelaxedArrival(t *testing.T) {
 		t.Errorf("expected waypoint index to advance to 2, got %d", b.pathIndex)
 	}
 }
+
+func TestGapJumpHungerCheck(t *testing.T) {
+	b := newTestPathBot()
+	b.gameMode = 0
+	b.hungerKnown = true
+	b.hunger = 6.0 // Starving: cannot sprint-jump gaps
+	if opts := b.pathSearchOptions(); opts.AllowGapJumps {
+		t.Fatalf("expected AllowGapJumps=false when hunger <= 6 in Survival")
+	}
+
+	b.hunger = 7.0
+	if opts := b.pathSearchOptions(); !opts.AllowGapJumps {
+		t.Fatalf("expected AllowGapJumps=true when hunger > 6")
+	}
+
+	b.hunger = 2.0
+	b.gameMode = 1 // Creative ignores hunger
+	if opts := b.pathSearchOptions(); !opts.AllowGapJumps {
+		t.Fatalf("expected AllowGapJumps=true in Creative mode regardless of hunger")
+	}
+}

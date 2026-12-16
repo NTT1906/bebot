@@ -825,6 +825,17 @@ func (b *Bot) readPackets(c *minecraft.Conn) error {
 			b.mu.Lock()
 			b.lastHealth = p.Health
 			b.mu.Unlock()
+		case *packet.UpdateAttributes:
+			if p.EntityRuntimeID == b.entityID {
+				for _, attr := range p.Attributes {
+					if attr.Name == "minecraft:player.hunger" {
+						b.mu.Lock()
+						b.hunger = attr.Value
+						b.hungerKnown = true
+						b.mu.Unlock()
+					}
+				}
+			}
 		case *packet.MobEffect:
 			if p.EntityRuntimeID == b.entityID {
 				b.mu.Lock()

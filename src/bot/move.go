@@ -312,6 +312,9 @@ func (b *Bot) moveTick(c *minecraft.Conn, jump bool) protocol.InputFlags {
 		if hDist > 0.001 {
 			if !isVerticalClimbing {
 				step := b.cfg.Behaviour.WalkSpeed
+				if b.pathActive && b.pathGapJumpSprint && step < 0.215 {
+					step = 0.215
+				}
 				if isEdgeClimbable || targetFeetBlock == pathfind.BlockClimbable {
 					// Slow down significantly near the vine/scaffolding boundary to latch onto it safely
 					if hDist <= 0.6 && step > 0.05 {

@@ -24,6 +24,7 @@
       "timeout_ms": 50,
       "allow_diagonals": false,
       "allow_drops": true,
+      "allow_gap_jumps": true,
       "weights": {
         "walk_cardinal": 1.0,
         "walk_diagonal": 1.414,
