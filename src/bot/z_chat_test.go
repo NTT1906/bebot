@@ -199,3 +199,17 @@ func TestHandleChatPacketSuperuser(t *testing.T) {
 		t.Fatalf("timed out waiting for superuser Managed Chat command reply")
 	}
 }
+
+func TestCmdUsage(t *testing.T) {
+	var replies []string
+	b := &Bot{
+		fromConsole: true,
+		testReplyHook: func(msg string) {
+			replies = append(replies, msg)
+		},
+	}
+	b.command("cmd")
+	if len(replies) != 1 || replies[0] != "Usage: cmd <minecraft command>" {
+		t.Fatalf("unexpected replies: %v", replies)
+	}
+}

@@ -353,6 +353,14 @@ Syntax: say <message>
 Example:
   bebot say Hello world!`,
 
+	"cmd": `§6=== Help: cmd ===§r
+Description: Executes a Minecraft slash command on the server.
+Aliases: slash
+Syntax: cmd <minecraft command>
+Examples:
+  bebot cmd w @a hi
+  bebot cmd /time set day`,
+
 	"payback": `§6=== Help: payback ===§r
 Description: Toggles retaliatory combat; when attacked by an entity, the bot immediately hits back.
 Syntax: payback [on|off]
@@ -611,6 +619,7 @@ func (b *Bot) helpCmd(p []string) {
 			"run-as <bot> <cmd> - run command as specific bot",
 			"players / list / nearby / radar - list/track online players",
 			"say <message> - send a chat message",
+			"cmd <command> - run a Minecraft slash command",
 			"payback [on|off] - fight back when attacked",
 			"autofish [on|off] - toggle auto-fishing",
 			"kill <target> <cps> / stopkill - attack a player",

@@ -566,6 +566,12 @@ func (b *Bot) commandInternal(line string, bypassFocus bool) {
 			return
 		}
 		b.say(strings.Join(p[1:], " "))
+	case "cmd", "slash":
+		if len(p) < 2 {
+			b.reply("Usage: cmd <minecraft command>")
+			return
+		}
+		b.runCommand(strings.Join(p[1:], " "))
 	case "stopkill":
 		b.mu.Lock()
 		b.killTarget = ""
