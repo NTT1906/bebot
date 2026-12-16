@@ -609,14 +609,15 @@ func (b *Bot) readPackets(c *minecraft.Conn) error {
 				}
 				msgs = append(msgs, text)
 			}
-			log.Printf("bebot: command output (success=%d): %s\n", p.SuccessCount, strings.Join(msgs, " | "))
+			handledInternal := false
 			if p.SuccessCount == 0 && capKey == "commands.generic.syntax" {
 				b.mu.Lock()
 				retryText := b.pendingSayText
 				b.pendingSayText = ""
 				b.mu.Unlock()
 				if retryText != "" {
-					go b.runCommand("/me | " + retryText)
+					handledInternal = true
+					go b.runCommandInternal("/me | "+retryText, config.DedupBotReplyOn(b.cfg))
 				}
 			}
 			if p.SuccessCount == 0 && capKey == "commands.generic.error.permissions" && len(capParams) > 0 {
@@ -628,6 +629,7 @@ func (b *Bot) readPackets(c *minecraft.Conn) error {
 					b.pendingSayText = ""
 					b.mu.Unlock()
 					if retryText != "" {
+						handledInternal = true
 						go b.say(retryText)
 					}
 				case "me":
@@ -639,9 +641,13 @@ func (b *Bot) readPackets(c *minecraft.Conn) error {
 					b.pendingSayTarget = ""
 					b.mu.Unlock()
 					if retryText != "" && retryTarget != "" {
+						handledInternal = true
 						go b.whisper(retryTarget, retryText)
 					}
 				}
+			}
+			if !handledInternal || !config.DedupBotReplyOn(b.cfg) {
+				log.Printf("bebot: command output (success=%d): %s\n", p.SuccessCount, strings.Join(msgs, " | "))
 			}
 			b.mu.Lock()
 			cap := b.capture

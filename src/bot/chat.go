@@ -44,7 +44,7 @@ func (b *Bot) say(s string) {
 			return
 		}
 		cmdLine := "/say " + s
-		if noOp {
+		if noOp || strings.HasPrefix(strings.TrimSpace(s), "[") {
 			cmdLine = "/me | " + s
 		}
 		b.mu.Lock()
@@ -393,6 +393,10 @@ func parseAngleBracketChat(msg string) (sender, text string, ok bool) {
 }
 
 func (b *Bot) runCommand(cmd string) {
+	b.runCommandInternal(cmd, false)
+}
+
+func (b *Bot) runCommandInternal(cmd string, quiet bool) {
 	b.mu.Lock()
 	c := b.conn
 	viaChat := b.cfg.CommandsViaChat != nil && *b.cfg.CommandsViaChat
@@ -427,7 +431,9 @@ func (b *Bot) runCommand(cmd string) {
 		log.Println("bebot: command flush failed:", ExplainError(err))
 		return
 	}
-	log.Println("bebot: executed command:", cmd)
+	if !quiet {
+		log.Println("bebot: executed command:", cmd)
+	}
 }
 
 // RunCommand executes a Minecraft slash command on the server connection.
