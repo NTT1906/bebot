@@ -44,18 +44,18 @@ func (b *Bot) say(s string) {
 			return
 		}
 		cmdLine := "/say " + s
-		if noOp || strings.HasPrefix(strings.TrimSpace(s), "[") {
+		if noOp {
 			cmdLine = "/me | " + s
 		}
+		reqUUID := uuid.New()
 		b.mu.Lock()
-		b.pendingSayText = s
-		b.pendingSayTarget = target
+		b.enqueuePendingSayLocked(pendingSay{id: reqUUID, text: s, target: target})
 		b.mu.Unlock()
 		err = c.WritePacket(&packet.CommandRequest{
 			CommandLine: cmdLine,
 			CommandOrigin: protocol.CommandOrigin{
 				Origin:         protocol.CommandOriginPlayer,
-				UUID:           uuid.New(),
+				UUID:           reqUUID,
 				PlayerUniqueID: 0,
 			},
 			Internal: false,
@@ -76,6 +76,69 @@ func (b *Bot) say(s string) {
 	}
 	if err := c.Flush(); err != nil {
 		log.Printf("bebot: say flush error: %v\n", err)
+	}
+}
+
+func (b *Bot) enqueuePendingSayLocked(ps pendingSay) {
+	if len(b.pendingSays) >= 32 {
+		b.pendingSays = append([]pendingSay(nil), b.pendingSays[len(b.pendingSays)-31:]...)
+	}
+	b.pendingSays = append(b.pendingSays, ps)
+}
+
+func (b *Bot) popPendingSayByUUIDLocked(id uuid.UUID) (pendingSay, bool) {
+	if id == uuid.Nil {
+		return pendingSay{}, false
+	}
+	for i, ps := range b.pendingSays {
+		if ps.id == id {
+			b.pendingSays = append(b.pendingSays[:i], b.pendingSays[i+1:]...)
+			return ps, true
+		}
+	}
+	return pendingSay{}, false
+}
+
+func (b *Bot) popPendingSayLocked(id uuid.UUID) (pendingSay, bool) {
+	if ps, ok := b.popPendingSayByUUIDLocked(id); ok {
+		return ps, true
+	}
+	if len(b.pendingSays) == 0 {
+		return pendingSay{}, false
+	}
+	ps := b.pendingSays[0]
+	b.pendingSays = b.pendingSays[1:]
+	return ps, true
+}
+
+func (b *Bot) sendOfflineMeOrWhisper(s, target string) {
+	b.mu.Lock()
+	c := b.conn
+	meNoOp := b.offlineMeNoOp
+	b.mu.Unlock()
+	if c == nil {
+		return
+	}
+	if meNoOp && target != "" {
+		b.whisper(target, s)
+		return
+	}
+	reqUUID := uuid.New()
+	b.mu.Lock()
+	b.enqueuePendingSayLocked(pendingSay{id: reqUUID, text: s, target: target})
+	b.mu.Unlock()
+	err := c.WritePacket(&packet.CommandRequest{
+		CommandLine: "/me | " + s,
+		CommandOrigin: protocol.CommandOrigin{
+			Origin:         protocol.CommandOriginPlayer,
+			UUID:           reqUUID,
+			PlayerUniqueID: 0,
+		},
+		Internal: false,
+		Version:  "latest",
+	})
+	if err == nil {
+		_ = c.Flush()
 	}
 }
 
@@ -976,9 +1039,8 @@ func (b *Bot) commandInternal(line string, bypassFocus bool) {
 			}
 			b.mu.Lock()
 			b.mineTimeoutSec = sec
-			b.cfg.Mining.TimeoutSec = sec
+			b.cfg.Behaviour.Mining.TimeoutSec = sec
 			b.mu.Unlock()
-			_ = b.saveConfig()
 			b.reply(fmt.Sprintf("Mine timeout set to %.1fs", sec))
 			return
 		}
@@ -1176,6 +1238,8 @@ func (b *Bot) commandInternal(line string, bypassFocus bool) {
 		b.radarCmd()
 	case "coords", "coord", "coordinates", "playercoords", "playerpos", "pos", "positions", "where":
 		b.coords()
+	case "status", "stat", "info":
+		b.statusCmd()
 	case "mem", "memory":
 		b.memCmd(p[1:])
 	case "idle", "stop":

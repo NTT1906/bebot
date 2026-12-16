@@ -188,10 +188,13 @@ func (b *Bot) startPath(target protocol.BlockPos, playerName string) {
 	curWP := res.Nodes[wpIdx]
 	eyeOff := botEyeOffset(b.pos)
 	b.moveTarget = mgl32.Vec3{float32(curWP.X()) + 0.5, float32(curWP.Y()) + eyeOff, float32(curWP.Z()) + 0.5}
+	silentLogs := config.PathfindingSilentLogsOn(b.cfg)
 	b.mu.Unlock()
 
-	log.Printf("bebot: path planned to <%d, %d, %d> (%d nodes, cost %.1f): %v\n",
-		target.X(), target.Y(), target.Z(), len(res.Nodes), res.Cost, res.Nodes)
+	if !silentLogs {
+		log.Printf("bebot: path planned to <%d, %d, %d> (%d nodes, cost %.1f): %v\n",
+			target.X(), target.Y(), target.Z(), len(res.Nodes), res.Cost, res.Nodes)
+	}
 
 	if res.ReachedGoal {
 		b.reply(fmt.Sprintf("[Bebot] Path found: %d nodes (length: %.1fm). Navigating...", len(res.Nodes), res.Cost))
@@ -228,6 +231,15 @@ func (b *Bot) stopPath() bool {
 		b.moving = false
 	}
 	return wasActive
+}
+
+// appendFeetDebugMap appends the 9x9 feet-level diagnostic map only when
+// running in debug mode (-debug / tracePackets) and silent_logs is false.
+func appendFeetDebugMap(msg string, wv pathfind.WorldView, botPos mgl32.Vec3, target protocol.BlockPos, silentLogs bool) string {
+	if !tracePackets || silentLogs {
+		return msg
+	}
+	return msg + "\n" + formatFeetDebugMap(wv, vec3ToBlockPos(botPos), target)
 }
 
 // formatFeetDebugMap constructs a 9x9 top-down ASCII map at bot feet level.
@@ -453,16 +465,19 @@ func (b *Bot) pathFollowTick(c *minecraft.Conn) (jump bool, replyMsg string) {
 			b.moving = false
 			b.pathReplanCount = 0
 			botPos := b.pos
+			silentLogs := config.PathfindingSilentLogsOn(b.cfg)
 			b.mu.Unlock()
 
 			wv := NewBotWorldView(b)
-			feetMap := formatFeetDebugMap(wv, vec3ToBlockPos(botPos), target)
-			return false, fmt.Sprintf("[Bebot] Cannot reach destination <%d, %d, %d>! Failed to make progress after multiple replan attempts, giving up.\n%s",
-				target.X(), target.Y(), target.Z(), feetMap)
+			msg := fmt.Sprintf("[Bebot] Cannot reach destination <%d, %d, %d>! Failed to make progress after multiple replan attempts, giving up.",
+				target.X(), target.Y(), target.Z())
+			return false, appendFeetDebugMap(msg, wv, botPos, target, silentLogs)
 		}
 
-		log.Printf("bebot: stuck or node timeout at (%.2f, %.2f, %.2f) following path, replan attempt %d/3 to %v\n",
-			b.pos.X(), b.pos.Y(), b.pos.Z(), b.pathReplanCount, target)
+		if !config.PathfindingSilentLogsOn(b.cfg) {
+			log.Printf("bebot: stuck or node timeout at (%.2f, %.2f, %.2f) following path, replan attempt %d/3 to %v\n",
+				b.pos.X(), b.pos.Y(), b.pos.Z(), b.pathReplanCount, target)
+		}
 		botPos := b.pos
 		planner := b.pathPlanner
 		b.mu.Unlock()
@@ -490,11 +505,12 @@ func (b *Bot) pathFollowTick(c *minecraft.Conn) (jump bool, replyMsg string) {
 			b.mode = modeIdle
 			b.moving = false
 			b.pathReplanCount = 0
+			silentLogs := config.PathfindingSilentLogsOn(b.cfg)
 			b.mu.Unlock()
 
-			feetMap := formatFeetDebugMap(wv, vec3ToBlockPos(botPos), target)
-			return false, fmt.Sprintf("[Bebot] Path blocked! Could not find detour to destination <%d, %d, %d>.\n%s",
-				target.X(), target.Y(), target.Z(), feetMap)
+			msg := fmt.Sprintf("[Bebot] Path blocked! Could not find detour to destination <%d, %d, %d>.",
+				target.X(), target.Y(), target.Z())
+			return false, appendFeetDebugMap(msg, wv, botPos, target, silentLogs)
 		}
 	}
 
@@ -599,16 +615,20 @@ func (b *Bot) onSegmentCompleteLocked() (jump bool, replyMsg string) {
 	botPos = b.pos
 	hunger := b.hunger
 	hungerKnown := b.hungerKnown
+	silentLogs := config.PathfindingSilentLogsOn(b.cfg)
 	b.mu.Unlock()
 	opts := b.pathSearchOptions()
-	log.Printf("bebot: path segment stopped at %v towards %v (allowGapJumps=%v hunger=%.1f known=%v missingSubChunks=%d)\n",
-		curBlock, target, opts.AllowGapJumps, hunger, hungerKnown, missingCount)
-	distToFinal := math.Sqrt(dx*dx + dy*dy + dz*dz)
-	feetMap := formatFeetDebugMap(wv, vec3ToBlockPos(botPos), target)
-	if playerName != "" {
-		return false, fmt.Sprintf("[Bebot] Stopped near %s at <%d, %d, %d> (dist: %.1fm).\n%s",
-			playerName, curBlock.X(), curBlock.Y(), curBlock.Z(), distToFinal, feetMap)
+	if !silentLogs {
+		log.Printf("bebot: path segment stopped at %v towards %v (allowGapJumps=%v hunger=%.1f known=%v missingSubChunks=%d)\n",
+			curBlock, target, opts.AllowGapJumps, hunger, hungerKnown, missingCount)
 	}
-	return false, fmt.Sprintf("[Bebot] Cannot progress further towards <%d, %d, %d> (reached <%d, %d, %d>, %.1fm away, blocked or unmapped terrain).\n%s",
-		target.X(), target.Y(), target.Z(), curBlock.X(), curBlock.Y(), curBlock.Z(), distToFinal, feetMap)
+	distToFinal := math.Sqrt(dx*dx + dy*dy + dz*dz)
+	if playerName != "" {
+		msg := fmt.Sprintf("[Bebot] Stopped near %s at <%d, %d, %d> (dist: %.1fm).",
+			playerName, curBlock.X(), curBlock.Y(), curBlock.Z(), distToFinal)
+		return false, appendFeetDebugMap(msg, wv, botPos, target, silentLogs)
+	}
+	msg := fmt.Sprintf("[Bebot] Cannot progress further towards <%d, %d, %d> (reached <%d, %d, %d>, %.1fm away, blocked or unmapped terrain).",
+		target.X(), target.Y(), target.Z(), curBlock.X(), curBlock.Y(), curBlock.Z(), distToFinal)
+	return false, appendFeetDebugMap(msg, wv, botPos, target, silentLogs)
 }

@@ -81,6 +81,12 @@ type player struct {
 	lastSwing                              time.Time
 }
 
+type pendingSay struct {
+	id     uuid.UUID
+	text   string
+	target string
+}
+
 type commandResult struct {
 	key    string
 	params []string
@@ -109,8 +115,7 @@ type Bot struct {
 	commandSender                string
 	offlineSayNoOp               bool
 	offlineMeNoOp                bool
-	pendingSayText               string
-	pendingSayTarget             string
+	pendingSays                  []pendingSay
 	focusActive                  bool
 	focusTarget                  string
 	isFocused                    bool
@@ -185,6 +190,7 @@ type Bot struct {
 	payback                      bool
 	killTarget                   string
 	lastHealth                   int32
+	healthKnown                  bool
 	autoFish                     bool
 	fishingHookID                uint64
 	emoteLength                  uint32
@@ -233,6 +239,8 @@ type Bot struct {
 	pathGapJumpSprint            bool
 	hunger                       float32
 	hungerKnown                  bool
+	serverSpeed                  float32
+	serverSpeedKnown             bool
 	stallTicks                   int
 	bundleTestActive             bool
 	bundleTestCancel             context.CancelFunc
@@ -395,7 +403,7 @@ func SetTracePackets(enabled bool) {
 // New creates and initializes a Bot instance.
 func New(opts Options) *Bot {
 	tracePackets = opts.Debug
-	mineTimeout := opts.Config.Mining.TimeoutSec
+	mineTimeout := opts.Config.Behaviour.Mining.TimeoutSec
 	if mineTimeout <= 0 {
 		mineTimeout = 3.0
 	}

@@ -1,6 +1,9 @@
 package bot
 
 import (
+	"bytes"
+	"log"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -554,6 +557,10 @@ func TestReplanTimeoutAndGiveUp(t *testing.T) {
 		b.pathFollowTick(nil)
 	}
 
+	prevTrace := tracePackets
+	SetTracePackets(true)
+	defer SetTracePackets(prevTrace)
+
 	// Next failure after 3 attempts must give up and broadcast
 	var finalMsg string
 	for i := 0; i < 25; i++ {
@@ -724,21 +731,6 @@ func TestStartPathReportsAllMissingPrerequisites(t *testing.T) {
 	var replies []string
 	off := false
 	b := &Bot{
-		cfg: config.Config{
-			Behaviour: struct {
-				WalkSpeed              float32                  `json:"walk_speed" toml:"walk-speed"`
-				RenderDistance         int32                    `json:"render_distance" toml:"render-distance"`
-				ReconnectBaseDelayMs   int                      `json:"reconnect_base_delay_ms" toml:"reconnect-base-delay-ms"`
-				ServerStallThresholdMs int                      `json:"server_stall_threshold_ms" toml:"server-stall-threshold-ms"`
-				NearestPlayerScanTicks int                      `json:"nearest_player_scan_ticks" toml:"nearest-player-scan-ticks"`
-				DedupBotReply          *bool                    `json:"dedup_bot_reply,omitempty" toml:"dedup-bot-reply,omitempty"`
-				PaletteLoad            *bool                    `json:"palette_load,omitempty" toml:"palette-load,omitempty"`
-				ChunkLoad              *bool                    `json:"chunk_load,omitempty" toml:"chunk-load,omitempty"`
-				Pathfinding            config.PathfindingConfig `json:"pathfinding" toml:"pathfinding"`
-			}{
-				Pathfinding: config.PathfindingConfig{AutoLoad: &off},
-			},
-		},
 		pos:             mgl32.Vec3{0, 64, 0},
 		blockRegistry:   NewBlockRegistry(),
 		chunkCache:      NewChunkCache(),
@@ -747,6 +739,7 @@ func TestStartPathReportsAllMissingPrerequisites(t *testing.T) {
 			replies = append(replies, msg)
 		},
 	}
+	b.cfg.Behaviour.Pathfinding.AutoLoad = &off
 	b.pathPlanner = pathfind.NewPlanner()
 
 	b.StartPath(protocol.BlockPos{3, 64, 0}, "")
@@ -772,21 +765,6 @@ func TestStartPathReportsOnlyMissingPalette(t *testing.T) {
 	cache := NewChunkCache()
 	cache.Enable(protocol.SubChunkPos{0, 4, 0})
 	b := &Bot{
-		cfg: config.Config{
-			Behaviour: struct {
-				WalkSpeed              float32                  `json:"walk_speed" toml:"walk-speed"`
-				RenderDistance         int32                    `json:"render_distance" toml:"render-distance"`
-				ReconnectBaseDelayMs   int                      `json:"reconnect_base_delay_ms" toml:"reconnect-base-delay-ms"`
-				ServerStallThresholdMs int                      `json:"server_stall_threshold_ms" toml:"server-stall-threshold-ms"`
-				NearestPlayerScanTicks int                      `json:"nearest_player_scan_ticks" toml:"nearest-player-scan-ticks"`
-				DedupBotReply          *bool                    `json:"dedup_bot_reply,omitempty" toml:"dedup-bot-reply,omitempty"`
-				PaletteLoad            *bool                    `json:"palette_load,omitempty" toml:"palette-load,omitempty"`
-				ChunkLoad              *bool                    `json:"chunk_load,omitempty" toml:"chunk-load,omitempty"`
-				Pathfinding            config.PathfindingConfig `json:"pathfinding" toml:"pathfinding"`
-			}{
-				Pathfinding: config.PathfindingConfig{AutoLoad: &off},
-			},
-		},
 		pos:             mgl32.Vec3{0, 64, 0},
 		blockRegistry:   NewBlockRegistry(),
 		chunkCache:      cache,
@@ -795,6 +773,7 @@ func TestStartPathReportsOnlyMissingPalette(t *testing.T) {
 			replies = append(replies, msg)
 		},
 	}
+	b.cfg.Behaviour.Pathfinding.AutoLoad = &off
 	b.pathPlanner = pathfind.NewPlanner()
 
 	b.StartPath(protocol.BlockPos{3, 64, 0}, "")
@@ -1039,4 +1018,48 @@ func TestOnSegmentCompleteWaitsForMissingSubChunks(t *testing.T) {
 	if b.pathChunkWaitTicks != 1 {
 		t.Fatalf("expected pathChunkWaitTicks=1, got %d", b.pathChunkWaitTicks)
 	}
+}
+
+func TestPathfindingSilentLogs(t *testing.T) {
+	b := newTestPathBot()
+	b.chunkCache.Enable(protocol.SubChunkPos{0, 4, 0})
+	b.chunkCache.getOrCreateSubChunkLocked(protocol.SubChunkPos{0, 4, 0})
+	for x := int32(0); x <= 5; x++ {
+		b.blockRuntimeIDs[protocol.BlockPos{x, 63, 0}] = 1
+	}
+	b.pos = mgl32.Vec3{0.5, 64.0, 0.5}
+
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	defer log.SetOutput(os.Stderr)
+
+	silent := true
+	b.cfg.Behaviour.Pathfinding.SilentLogs = &silent
+	b.startPath(protocol.BlockPos{5, 64, 0}, "")
+	if strings.Contains(buf.String(), "path planned to") {
+		t.Fatalf("expected silent_logs=true to suppress path planned log, got %q", buf.String())
+	}
+
+	buf.Reset()
+	silent = false
+	b.cfg.Behaviour.Pathfinding.SilentLogs = &silent
+	b.startPath(protocol.BlockPos{5, 64, 0}, "")
+	if !strings.Contains(buf.String(), "path planned to") {
+		t.Fatalf("expected silent_logs=false to emit path planned log, got %q", buf.String())
+	}
+
+	wv := NewBotWorldView(b)
+	prevTrace := tracePackets
+	SetTracePackets(false)
+	if out := appendFeetDebugMap("stopped", wv, b.pos, protocol.BlockPos{5, 64, 0}, false); strings.Contains(out, "Feet debug map") {
+		t.Fatalf("expected no feet debug map when debug is false, got %q", out)
+	}
+	SetTracePackets(true)
+	if out := appendFeetDebugMap("stopped", wv, b.pos, protocol.BlockPos{5, 64, 0}, true); strings.Contains(out, "Feet debug map") {
+		t.Fatalf("expected no feet debug map when silent_logs is true, got %q", out)
+	}
+	if out := appendFeetDebugMap("stopped", wv, b.pos, protocol.BlockPos{5, 64, 0}, false); !strings.Contains(out, "Feet debug map") {
+		t.Fatalf("expected feet debug map when debug is true and silent_logs is false, got %q", out)
+	}
+	SetTracePackets(prevTrace)
 }

@@ -199,20 +199,20 @@ func TestLoadConfig_V1toV2Migration(t *testing.T) {
 		t.Fatalf("LoadConfig failed for v1 config: %v", err)
 	}
 
-	if cfg.Version != 2 {
-		t.Errorf("expected migrated version 2, got %d", cfg.Version)
+	if cfg.Version != CurrentConfigVersion {
+		t.Errorf("expected migrated version %d, got %d", CurrentConfigVersion, cfg.Version)
 	}
 	if cfg.SkinFile != "data/skin.json" {
 		t.Errorf("expected skin_file to be data/skin.json, got %s", cfg.SkinFile)
 	}
 
-	// Verify migrated file content on disk has version 2 and clean snake_case layout
+	// Verify migrated file content on disk has CurrentConfigVersion and clean snake_case layout
 	data, err := os.ReadFile(configPath)
 	if err != nil {
 		t.Fatalf("failed to read migrated file: %v", err)
 	}
-	if !strings.Contains(string(data), `"version": 2`) {
-		t.Errorf("expected file on disk to be updated to version 2, got: %s", string(data))
+	if !strings.Contains(string(data), `"version": 3`) {
+		t.Errorf("expected file on disk to be updated to version 3, got: %s", string(data))
 	}
 	if strings.Contains(string(data), `"target"`) {
 		t.Errorf("expected target to be removed from disk, got: %s", string(data))
@@ -261,8 +261,8 @@ func TestLoadConfig_V2CamelCaseMigration(t *testing.T) {
 	if cfg.Behaviour.ServerStallThresholdMs != 300 {
 		t.Errorf("expected server_stall_threshold_ms 300, got %d", cfg.Behaviour.ServerStallThresholdMs)
 	}
-	if cfg.Mining.TimeoutSec != 7.5 {
-		t.Errorf("expected mining.timeout_sec 7.5, got %f", cfg.Mining.TimeoutSec)
+	if cfg.Behaviour.Mining.TimeoutSec != 7.5 {
+		t.Errorf("expected behaviour.mining.timeout_sec 7.5, got %f", cfg.Behaviour.Mining.TimeoutSec)
 	}
 
 	// Verify the disk file was migrated to snake_case layout
@@ -510,9 +510,9 @@ func TestLoadConfig_DefaultKeywords(t *testing.T) {
     "pathfinding": {
       "allow_diagonals": "~",
       "weights": { "step_up": "default" }
-    }
-  },
-  "mining": { "timeout_sec": "def" }
+    },
+    "mining": { "timeout_sec": "def" }
+  }
 }`
 	if err := os.WriteFile(jsonPath, []byte(rawJSON), 0644); err != nil {
 		t.Fatalf("write json: %v", err)
@@ -524,9 +524,9 @@ func TestLoadConfig_DefaultKeywords(t *testing.T) {
 	if cfg.Superuser != "def" {
 		t.Fatalf("expected string superuser 'def' preserved, got %q", cfg.Superuser)
 	}
-	if cfg.Behaviour.WalkSpeed != 0.15 || cfg.NearestPlayerScanTicks() != DefaultNearestPlayerScanTicks || cfg.Mining.TimeoutSec != 3.0 {
+	if cfg.Behaviour.WalkSpeed != 0.15 || cfg.NearestPlayerScanTicks() != DefaultNearestPlayerScanTicks || cfg.Behaviour.Mining.TimeoutSec != 3.0 {
 		t.Fatalf("unexpected defaults from JSON keywords: walk=%v scan=%d timeout=%v",
-			cfg.Behaviour.WalkSpeed, cfg.NearestPlayerScanTicks(), cfg.Mining.TimeoutSec)
+			cfg.Behaviour.WalkSpeed, cfg.NearestPlayerScanTicks(), cfg.Behaviour.Mining.TimeoutSec)
 	}
 	if !DedupBotReplyOn(cfg) || PathfindingAllowDiagonalsOn(cfg) {
 		t.Fatalf("unexpected bool defaults: dedup=%v diag=%v", DedupBotReplyOn(cfg), PathfindingAllowDiagonalsOn(cfg))
@@ -568,5 +568,46 @@ func TestDebugDumpPacketTextConfig(t *testing.T) {
 	zero.Debug.Dump.Packet.Text = &on
 	if !DebugDumpPacketTextOn(zero) {
 		t.Fatalf("expected DebugDumpPacketTextOn to return true when enabled")
+	}
+}
+
+func TestLoadConfig_V2toV3MiningMigration(t *testing.T) {
+	cfgPath := filepath.Join(t.TempDir(), "config_v2.json")
+	raw := `{
+  "version": 2,
+  "server": { "host": "127.0.0.1", "port": 19132 },
+  "mining": { "timeout_sec": 10 }
+}`
+	if err := os.WriteFile(cfgPath, []byte(raw), 0644); err != nil {
+		t.Fatalf("write v2 config: %v", err)
+	}
+	cfg, err := LoadConfig(cfgPath)
+	if err != nil {
+		t.Fatalf("LoadConfig v2 failed: %v", err)
+	}
+	if cfg.Version != 3 {
+		t.Fatalf("expected migrated version 3, got %d", cfg.Version)
+	}
+	if cfg.Behaviour.Mining.TimeoutSec != 10 {
+		t.Fatalf("expected behaviour.mining.timeout_sec=10, got %v", cfg.Behaviour.Mining.TimeoutSec)
+	}
+}
+
+func TestDebugDumpPacketSubChunkRequestAndSilentLogsConfig(t *testing.T) {
+	var zero Config
+	if DebugDumpPacketSubChunkRequestOn(zero) {
+		t.Fatalf("expected DebugDumpPacketSubChunkRequestOn(zero) to default to false")
+	}
+	if PathfindingSilentLogsOn(zero) {
+		t.Fatalf("expected PathfindingSilentLogsOn(zero) to default to false")
+	}
+	on := true
+	zero.Debug.Dump.Packet.SubChunkRequest = &on
+	zero.Behaviour.Pathfinding.SilentLogs = &on
+	if !DebugDumpPacketSubChunkRequestOn(zero) {
+		t.Fatalf("expected DebugDumpPacketSubChunkRequestOn to return true when enabled")
+	}
+	if !PathfindingSilentLogsOn(zero) {
+		t.Fatalf("expected PathfindingSilentLogsOn to return true when enabled")
 	}
 }

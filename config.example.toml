@@ -1,35 +1,38 @@
-version = 1
+# Copy to config.toml. Non-string fields also accept "default", "def", or "~" to use built-in defaults.
+version = 3
 superuser = "YourUsername"
-free-mem-after-join = true
-commands-via-chat = false
+commands-via-chat = false     # Allow executing bot commands from public chat
+free-mem-after-join = true    # Trim Go heap memory after joining world
+log-to-file = true            # Write session logs to logs/
+
+# External skin JSON (or direct .png path); takes priority over [skin] below.
+skin-file = "data/skin.json"
+
+# Optional path to block_hashes.json (empty = default data/block_hashes.json).
+block-palette-path = ""
 
 [server]
 host = "127.0.0.1"
 port = 19132
-version = "1.20.0"
-
-[target]
-x = 0.0
-y = 64.0
-z = 0.0
 
 [behaviour]
-reconnect-base-delay-ms = 5000
-walk-speed = 0.15
-render-distance = 4
-server-stall-threshold-ms = 250
-nearest-player-scan-ticks = 5
-dedup-bot-reply = true
-palette-load = true
-chunk-load = false
+walk-speed = 0.15                 # Movement speed in blocks/tick
+render-distance = 4               # Requested chunk radius
+reconnect-base-delay-ms = 5000    # Initial reconnect backoff (ms)
+server-stall-threshold-ms = 250   # Stall detection threshold without packets (ms)
+nearest-player-scan-ticks = 5     # Nearest-player scan interval in 20 Hz ticks
+dedup-bot-reply = true            # Suppress duplicate /me fallback & internal command errors
+palette-load = true               # Load block palette automatically on join
+chunk-load = false                # Load chunk cache automatically on join
 
 [behaviour.pathfinding]
-auto-load = true
-max-nodes = 5000
-timeout-ms = 50
-allow-diagonals = false
-allow-drops = true
-allow-gap-jumps = true
+auto-load = true                  # Auto-load missing palette/chunks on goto
+max-nodes = 5000                  # Max A* nodes per segment
+timeout-ms = 50                   # Max A* search time per plan (ms)
+allow-diagonals = false           # Allow diagonal movement
+allow-drops = true                # Allow 1-3 block ledge drops
+allow-gap-jumps = true            # Allow 1-block gaps (2-block gaps require hunger > 6)
+silent-logs = false               # Suppress pathfinding node/path/feet-map logs
 
 [behaviour.pathfinding.weights]
 walk-cardinal = 1.0
@@ -39,14 +42,22 @@ drop-1 = 1.1
 drop-2 = 1.6
 drop-3 = 2.2
 water-penalty = 0.2
+climb-up = 1.2
+climb-down = 1.0
+gap-jump = 12.0
 vertical = 1.2
 
-[skin]
-type = "slim"
-path = "skin/skin.png"
-
-[mine]
+[behaviour.mining]
 timeout_sec = 3.0
 
+# Fallback skin config used only when skin-file (data/skin.json) does not exist yet.
+[skin]
+type = "slim"                     # "slim", "normal"/"wide", or "pack"/"custom"
+path = "skin/skin.png"
+skin = ""
+override-appearance = true
+
+# Packet-level debug logs (only active when running with -debug).
 [debug.dump.packet]
 text = false
+sub-chunk-request = false

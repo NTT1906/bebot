@@ -115,6 +115,10 @@ Examples:
   bebot spin reverse
   bebot spin stop (or bebot stop)`,
 
+	"status": `§6=== Help: status ===§r
+Usage: status
+Aliases: stat, info
+Description: Displays bot mode, coordinates, gamemode, op status, health, hunger, speed, flags, palette, and chunk cache state.`,
 	"coords": `§6=== Help: coords ===§r
 Description: Displays the bot's current coordinates, dimension, and facing angles.
 Aliases: pos, coord, coordinates, playerpos, where
@@ -366,7 +370,7 @@ Description: Gets, sets (in memory), lists, or saves runtime configuration value
 Aliases: cfg
 Syntax: cfg <key> [value] | cfg list | cfg save
 Examples:
-  bebot cfg mining.timeout_sec 20
+  bebot cfg behaviour.mining.timeout_sec 20
   bebot cfg behaviour.pathfinding.allow_diagonals false
   bebot cfg save
   bebot cfg list`,
@@ -592,6 +596,7 @@ func (b *Bot) helpCmd(p []string) {
 			"spin [cw|ccw] [speed] - spin camera continuously",
 			"idle / stop - stop movement, jumping & spin",
 			"coords - show bot coordinates",
+			"status - show health, hunger, speed, mode & cache status",
 			"waypoint help - waypoint add/remove/list",
 			"rejoin / reconnect - reconnect to server",
 			"§7(Type 'help 2' for Mining & Beds, or 'help <cmd>')§r",

@@ -14,7 +14,7 @@ import (
 )
 
 // CurrentConfigVersion defines the latest schema version of config.json / config.toml.
-const CurrentConfigVersion = 2
+const CurrentConfigVersion = 3
 
 // SkinConfig holds the bot's skin in a dedicated skin.json file.
 type SkinConfig struct {
@@ -126,7 +126,8 @@ type PathfindingConfig struct {
 	AllowDiagonals *bool              `json:"allow_diagonals,omitempty" toml:"allow-diagonals,omitempty"`
 	AllowDrops     *bool              `json:"allow_drops,omitempty" toml:"allow-drops,omitempty"`
 	AllowGapJumps  *bool              `json:"allow_gap_jumps,omitempty" toml:"allow-gap-jumps,omitempty"`
-	Weights        PathfindingWeights `json:"weights" toml:"weights"`
+	SilentLogs     *bool              `json:"silent_logs,omitempty" toml:"silent-logs,omitempty"`
+	Weights        PathfindingWeights `json:"weights,omitzero" toml:"weights,omitzero"`
 }
 
 // DefaultRenderDistance is the fallback chunk radius if unspecified or <= 0.
@@ -140,17 +141,18 @@ const DefaultNearestPlayerScanTicks = 5
 
 // DebugPacketDumpConfig configures packet-level debug dumping.
 type DebugPacketDumpConfig struct {
-	Text *bool `json:"text,omitempty" toml:"text,omitempty"`
+	Text            *bool `json:"text,omitempty" toml:"text,omitempty"`
+	SubChunkRequest *bool `json:"sub_chunk_request,omitempty" toml:"sub-chunk-request,omitempty"`
 }
 
 // DebugDumpConfig groups debug dump toggles.
 type DebugDumpConfig struct {
-	Packet DebugPacketDumpConfig `json:"packet" toml:"packet"`
+	Packet DebugPacketDumpConfig `json:"packet,omitzero" toml:"packet,omitzero"`
 }
 
 // DebugConfig configures debug logging and packet dumps.
 type DebugConfig struct {
-	Dump DebugDumpConfig `json:"dump" toml:"dump"`
+	Dump DebugDumpConfig `json:"dump,omitzero" toml:"dump,omitzero"`
 }
 
 // Config represents the top-level configuration loaded from config.json or config.toml.
@@ -177,9 +179,9 @@ type Config struct {
 		PaletteLoad            *bool             `json:"palette_load,omitempty" toml:"palette-load,omitempty"`
 		ChunkLoad              *bool             `json:"chunk_load,omitempty" toml:"chunk-load,omitempty"`
 		Pathfinding            PathfindingConfig `json:"pathfinding" toml:"pathfinding"`
+		Mining                 MiningConfig      `json:"mining" toml:"mining"`
 	} `json:"behaviour" toml:"behaviour"`
-	Mining MiningConfig `json:"mining" toml:"mining"`
-	Debug  DebugConfig  `json:"debug" toml:"debug"`
+	Debug DebugConfig `json:"debug,omitzero" toml:"debug,omitzero"`
 }
 
 // FreeMemAfterJoinOn returns true unless explicitly set to false (defaults to true).
@@ -223,6 +225,15 @@ func DebugDumpPacketTextOn(cfg Config) bool {
 		return false
 	}
 	return *cfg.Debug.Dump.Packet.Text
+}
+
+// DebugDumpPacketSubChunkRequestOn reports whether outgoing SubChunkRequest logs
+// should be emitted in debug mode. Defaults to false.
+func DebugDumpPacketSubChunkRequestOn(cfg Config) bool {
+	if cfg.Debug.Dump.Packet.SubChunkRequest == nil {
+		return false
+	}
+	return *cfg.Debug.Dump.Packet.SubChunkRequest
 }
 
 // ChunkLoadOn reports whether the chunk cache should be enabled on join.
@@ -270,6 +281,16 @@ func PathfindingAllowGapJumpsOn(cfg Config) bool {
 	v := cfg.Behaviour.Pathfinding.AllowGapJumps
 	if v == nil {
 		return true
+	}
+	return *v
+}
+
+// PathfindingSilentLogsOn reports whether pathfinding node/path console logs
+// should be suppressed. Defaults to false.
+func PathfindingSilentLogsOn(cfg Config) bool {
+	v := cfg.Behaviour.Pathfinding.SilentLogs
+	if v == nil {
+		return false
 	}
 	return *v
 }
@@ -328,8 +349,8 @@ func migrateConfig(cfg Config, fromVer, toVer int) Config {
 			if cfg.Behaviour.ReconnectBaseDelayMs <= 0 {
 				cfg.Behaviour.ReconnectBaseDelayMs = 5000
 			}
-			if cfg.Mining.TimeoutSec <= 0 {
-				cfg.Mining.TimeoutSec = 3.0
+			if cfg.Behaviour.Mining.TimeoutSec <= 0 {
+				cfg.Behaviour.Mining.TimeoutSec = 3.0
 			}
 		case 1:
 			// Migration from v1 to v2: remove legacy target coordinates, unify skin_file
@@ -338,6 +359,9 @@ func migrateConfig(cfg Config, fromVer, toVer int) Config {
 				cfg.SkinFile = "data/skin.json"
 			}
 			cfg.Skin = SkinConfig{} // clear legacy embedded skin once unified
+		case 2:
+			// Migration from v2 to v3: top-level mining moved into behaviour.mining
+			cfg.Version = 3
 		}
 	}
 	return cfg
@@ -353,6 +377,7 @@ type legacyBehaviour struct {
 type legacyConfig struct {
 	Behaviour legacyBehaviour `json:"behaviour"`
 	Mine      MiningConfig    `json:"mine" toml:"mine"`
+	Mining    MiningConfig    `json:"mining" toml:"mining"`
 }
 
 // IsDefaultKeyword reports whether s is one of the magic default keywords ("default", "def", "~").
@@ -459,8 +484,12 @@ func LoadConfig(path string) (Config, error) {
 		cfg.Behaviour.ServerStallThresholdMs = leg.Behaviour.ServerStallThresholdMs
 		migrated = true
 	}
-	if leg.Mine.TimeoutSec != 0 && cfg.Mining.TimeoutSec == 0 {
-		cfg.Mining.TimeoutSec = leg.Mine.TimeoutSec
+	if leg.Mine.TimeoutSec != 0 && cfg.Behaviour.Mining.TimeoutSec == 0 {
+		cfg.Behaviour.Mining.TimeoutSec = leg.Mine.TimeoutSec
+		migrated = true
+	}
+	if leg.Mining.TimeoutSec != 0 && cfg.Behaviour.Mining.TimeoutSec == 0 {
+		cfg.Behaviour.Mining.TimeoutSec = leg.Mining.TimeoutSec
 		migrated = true
 	}
 
@@ -500,8 +529,8 @@ func LoadConfig(path string) (Config, error) {
 	if cfg.Behaviour.ReconnectBaseDelayMs <= 0 {
 		cfg.Behaviour.ReconnectBaseDelayMs = 5000
 	}
-	if cfg.Mining.TimeoutSec <= 0 {
-		cfg.Mining.TimeoutSec = 3.0
+	if cfg.Behaviour.Mining.TimeoutSec <= 0 {
+		cfg.Behaviour.Mining.TimeoutSec = 3.0
 	}
 
 	if migrated {

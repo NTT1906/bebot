@@ -199,3 +199,114 @@ func (b *Bot) coords() {
 	log.Printf("bebot: bot @ (%.1f, %.1f, %.1f)\n", b.pos.X(), b.pos.Y(), b.pos.Z())
 	b.nearby()
 }
+
+func gameModeName(gm int32) string {
+	switch gm {
+	case 0:
+		return "survival"
+	case 1:
+		return "creative"
+	case 2:
+		return "adventure"
+	case 6:
+		return "spectator"
+	default:
+		return fmt.Sprintf("%d", gm)
+	}
+}
+
+func (b *Bot) statusCmd() {
+	b.mu.Lock()
+	pos := b.pos
+	health := b.lastHealth
+	healthKnown := b.healthKnown
+	hunger := b.hunger
+	hungerKnown := b.hungerKnown
+	walkSpeed := b.cfg.Behaviour.WalkSpeed
+	if walkSpeed <= 0 {
+		walkSpeed = 0.15
+	}
+	serverSpeed := b.serverSpeed
+	serverSpeedKnown := b.serverSpeedKnown
+	gm := b.gameMode
+	op := !b.offlineSayNoOp
+	playersCount := len(b.players)
+
+	modeStr := "idle"
+	switch {
+	case b.pathActive:
+		modeStr = fmt.Sprintf("pathfinding (%d/%d -> <%d,%d,%d>)", b.pathIndex, len(b.pathNodes), b.pathTargetPos.X(), b.pathTargetPos.Y(), b.pathTargetPos.Z())
+	case b.mineActive:
+		modeStr = fmt.Sprintf("mining (%d/%d)", b.mineCount, b.mineTotal)
+	case b.mode == modeFollowing && b.followTarget != "":
+		modeStr = "follow " + b.followTarget
+	case b.mode == modeMimic && b.mimicTarget != "":
+		modeStr = "mimic " + b.mimicTarget
+	case b.mode == modeCamic && b.mimicTarget != "":
+		modeStr = "camic " + b.mimicTarget
+	case b.mode == modeLookAt:
+		modeStr = "lookat"
+	case b.mode == modeMoving:
+		modeStr = "moving"
+	}
+
+	var flags []string
+	if b.moving {
+		flags = append(flags, "moving")
+	}
+	if b.sneaking {
+		flags = append(flags, "sneaking")
+	}
+	if b.pathGapJumpSprint {
+		flags = append(flags, "sprinting")
+	}
+	if b.isSleeping {
+		flags = append(flags, "sleeping")
+	}
+	if b.spinActive {
+		flags = append(flags, "spinning")
+	}
+	if b.jumpIntervalTicks > 0 {
+		flags = append(flags, "autojump")
+	}
+	haste := b.hasteLevel
+	chunkCache := b.chunkCache
+	blockReg := b.blockRegistry
+	b.mu.Unlock()
+
+	healthStr := "unknown"
+	if healthKnown {
+		healthStr = fmt.Sprintf("%d/20", health)
+	}
+	hungerStr := "unknown"
+	if hungerKnown {
+		hungerStr = fmt.Sprintf("%.1f/20", hunger)
+	}
+	speedStr := fmt.Sprintf("%.2f b/t (%.1f b/s)", walkSpeed, walkSpeed*20)
+	if serverSpeedKnown {
+		speedStr += fmt.Sprintf(" [attr=%.3f]", serverSpeed)
+	}
+	flagStr := "none"
+	if len(flags) > 0 {
+		flagStr = strings.Join(flags, ",")
+	}
+	paletteStr := "unloaded"
+	if blockReg != nil && blockReg.IsLoaded() {
+		paletteStr = fmt.Sprintf("%d", blockReg.Count())
+	}
+	chunksStr := "unloaded"
+	if chunkCache != nil && chunkCache.IsEnabled() {
+		chunksStr = fmt.Sprintf("%d", chunkCache.Count())
+	}
+
+	line1 := fmt.Sprintf("[Bebot] Status: mode=%s | pos=(%.1f, %.1f, %.1f) | gm=%s | op=%v | players=%d",
+		modeStr, pos.X(), pos.Y(), pos.Z(), gameModeName(gm), op, playersCount)
+	line2 := fmt.Sprintf("[Bebot] Vitals: health=%s | hunger=%s | speed=%s | flags=%s | palette=%s | chunks=%s",
+		healthStr, hungerStr, speedStr, flagStr, paletteStr, chunksStr)
+	if haste > 0 {
+		line2 += fmt.Sprintf(" | haste=%d", haste)
+	}
+
+	b.reply(line1)
+	b.reply(line2)
+}

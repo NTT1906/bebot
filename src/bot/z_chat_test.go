@@ -2,11 +2,14 @@ package bot
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	"bebot/src/config"
 
+	"github.com/go-gl/mathgl/mgl32"
+	"github.com/google/uuid"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
@@ -233,5 +236,67 @@ func TestIsOwnEcho(t *testing.T) {
 	b.cfg.Behaviour.DedupBotReply = &disabled
 	if b.isOwnEcho("Bebot", "hi") || b.isOwnEcho("", "* Bebot | hi") {
 		t.Fatalf("expected isOwnEcho to return false when dedup_bot_reply=false")
+	}
+}
+
+func TestStatusCmd(t *testing.T) {
+	var replies []string
+	b := &Bot{
+		pos:         mgl32.Vec3{10.5, 64.0, -20.5},
+		lastHealth:  18,
+		healthKnown: true,
+		hunger:      16.5,
+		hungerKnown: true,
+		sneaking:    true,
+		hasteLevel:  2,
+		players:     map[string]player{"Arie1906": {name: "Arie1906"}},
+		fromConsole: true,
+		testReplyHook: func(msg string) {
+			replies = append(replies, msg)
+		},
+	}
+	b.cfg.Behaviour.WalkSpeed = 0.20
+
+	b.command("status")
+	if len(replies) != 2 {
+		t.Fatalf("expected 2 status lines, got %d: %v", len(replies), replies)
+	}
+	joined := strings.Join(replies, "\n")
+	for _, want := range []string{
+		"mode=idle",
+		"pos=(10.5, 64.0, -20.5)",
+		"gm=survival",
+		"players=1",
+		"health=18/20",
+		"hunger=16.5/20",
+		"speed=0.20 b/t (4.0 b/s)",
+		"flags=sneaking",
+		"haste=2",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("expected %q in status output, got:\n%s", want, joined)
+		}
+	}
+}
+
+func TestPendingSayQueue(t *testing.T) {
+	var b Bot
+	id1 := uuid.New()
+	id2 := uuid.New()
+	b.enqueuePendingSayLocked(pendingSay{id: id1, text: "line1", target: "Arie1906"})
+	b.enqueuePendingSayLocked(pendingSay{id: id2, text: "line2", target: "Arie1906"})
+
+	// Out-of-order UUID match pops the exact entry.
+	got2, ok := b.popPendingSayLocked(id2)
+	if !ok || got2.text != "line2" {
+		t.Fatalf("expected line2 by UUID, got ok=%v %+v", ok, got2)
+	}
+	// Nil UUID falls back to FIFO head.
+	got1, ok := b.popPendingSayLocked(uuid.Nil)
+	if !ok || got1.text != "line1" {
+		t.Fatalf("expected line1 by FIFO fallback, got ok=%v %+v", ok, got1)
+	}
+	if _, ok := b.popPendingSayLocked(uuid.Nil); ok {
+		t.Fatalf("expected empty queue")
 	}
 }

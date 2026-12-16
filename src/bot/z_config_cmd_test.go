@@ -32,13 +32,13 @@ func TestConfigCmdGetSetAndPersist(t *testing.T) {
 		},
 	}
 
-	b.command("cfg mining.timeout_sec 20")
-	if b.cfg.Mining.TimeoutSec != 20 {
-		t.Fatalf("expected Mining.TimeoutSec=20, got %v", b.cfg.Mining.TimeoutSec)
+	b.command("cfg behaviour.mining.timeout_sec 20")
+	if b.cfg.Behaviour.Mining.TimeoutSec != 20 {
+		t.Fatalf("expected Behaviour.Mining.TimeoutSec=20, got %v", b.cfg.Behaviour.Mining.TimeoutSec)
 	}
 
 	b.command("cfg list")
-	if !strings.Contains(replies[len(replies)-1], "mining.timeout_sec = 20 *") {
+	if !strings.Contains(replies[len(replies)-1], "behaviour.mining.timeout_sec = 20 *") {
 		t.Fatalf("expected unsaved change to be marked with *, got %q", replies[len(replies)-1])
 	}
 
@@ -47,8 +47,8 @@ func TestConfigCmdGetSetAndPersist(t *testing.T) {
 		t.Fatalf("expected AllowDiagonals=false")
 	}
 
-	b.command("cfg mining.timeout_sec")
-	if replies[len(replies)-1] != "[Config] mining.timeout_sec = 20 *" {
+	b.command("cfg behaviour.mining.timeout_sec")
+	if replies[len(replies)-1] != "[Config] behaviour.mining.timeout_sec = 20 *" {
 		t.Fatalf("unexpected get reply: %q", replies[len(replies)-1])
 	}
 
@@ -61,19 +61,25 @@ func TestConfigCmdGetSetAndPersist(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadConfig failed: %v", err)
 	}
-	if reloaded.Mining.TimeoutSec != 20 || config.PathfindingAllowDiagonalsOn(reloaded) {
-		t.Fatalf("persisted config mismatch: timeout=%v diagonals=%v", reloaded.Mining.TimeoutSec, config.PathfindingAllowDiagonalsOn(reloaded))
+	if reloaded.Behaviour.Mining.TimeoutSec != 20 || config.PathfindingAllowDiagonalsOn(reloaded) {
+		t.Fatalf("persisted config mismatch: timeout=%v diagonals=%v", reloaded.Behaviour.Mining.TimeoutSec, config.PathfindingAllowDiagonalsOn(reloaded))
 	}
 
 	b.command("cfg list")
-	if !strings.Contains(replies[len(replies)-1], "mining.timeout_sec = 20") {
-		t.Fatalf("expected cfg list to include mining.timeout_sec, got %q", replies[len(replies)-1])
+	if !strings.Contains(replies[len(replies)-1], "behaviour.mining.timeout_sec = 20") {
+		t.Fatalf("expected cfg list to include behaviour.mining.timeout_sec, got %q", replies[len(replies)-1])
 	}
 	if !strings.Contains(replies[len(replies)-1], "behaviour.dedup_bot_reply = <default: true>") {
 		t.Fatalf("expected <default: true> for unset dedup_bot_reply, got %q", replies[len(replies)-1])
 	}
 	if !strings.Contains(replies[len(replies)-1], "behaviour.chunk_load = <default: false>") {
 		t.Fatalf("expected <default: false> for unset chunk_load, got %q", replies[len(replies)-1])
+	}
+	if !strings.Contains(replies[len(replies)-1], "behaviour.pathfinding.silent_logs = <default: false>") {
+		t.Fatalf("expected <default: false> for unset silent_logs, got %q", replies[len(replies)-1])
+	}
+	if !strings.Contains(replies[len(replies)-1], "debug.dump.packet.sub_chunk_request = <default: false>") {
+		t.Fatalf("expected <default: false> for unset sub_chunk_request, got %q", replies[len(replies)-1])
 	}
 
 	// Reset fields via magic keywords "~", "default", "def"
@@ -82,9 +88,9 @@ func TestConfigCmdGetSetAndPersist(t *testing.T) {
 	if b.cfg.Behaviour.DedupBotReply != nil || replies[len(replies)-1] != "[Config] behaviour.dedup_bot_reply = <default: true>" {
 		t.Fatalf("expected ~ to reset dedup_bot_reply to nil/<default: true>, got ptr=%v reply=%q", b.cfg.Behaviour.DedupBotReply, replies[len(replies)-1])
 	}
-	b.command("cfg mining.timeout_sec default")
-	if b.cfg.Mining.TimeoutSec != 3.0 {
-		t.Fatalf("expected mining.timeout_sec default=3.0, got %v", b.cfg.Mining.TimeoutSec)
+	b.command("cfg behaviour.mining.timeout_sec default")
+	if b.cfg.Behaviour.Mining.TimeoutSec != 3.0 {
+		t.Fatalf("expected behaviour.mining.timeout_sec default=3.0, got %v", b.cfg.Behaviour.Mining.TimeoutSec)
 	}
 	b.command("cfg behaviour.nearest_player_scan_ticks 12")
 	b.command("cfg behaviour.nearest_player_scan_ticks def")

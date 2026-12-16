@@ -618,41 +618,39 @@ func (b *Bot) readPackets(c *minecraft.Conn) error {
 			handledInternal := false
 			if p.SuccessCount == 0 && capKey == "commands.generic.syntax" {
 				b.mu.Lock()
-				retryText := b.pendingSayText
-				b.pendingSayText = ""
+				ps, ok := b.popPendingSayLocked(p.CommandOrigin.UUID)
 				b.mu.Unlock()
-				if retryText != "" {
+				if ok && ps.text != "" {
 					handledInternal = true
-					go b.runCommandInternal("/me | "+retryText, config.DedupBotReplyOn(b.cfg))
+					go b.sendOfflineMeOrWhisper(ps.text, ps.target)
 				}
-			}
-			if p.SuccessCount == 0 && capKey == "commands.generic.error.permissions" && len(capParams) > 0 {
+			} else if p.SuccessCount == 0 && capKey == "commands.generic.error.permissions" && len(capParams) > 0 {
 				switch capParams[0] {
 				case "say":
 					b.mu.Lock()
 					b.offlineSayNoOp = true
-					retryText := b.pendingSayText
-					b.pendingSayText = ""
+					ps, ok := b.popPendingSayLocked(p.CommandOrigin.UUID)
 					b.mu.Unlock()
-					if retryText != "" {
+					if ok && ps.text != "" {
 						handledInternal = true
-						go b.say(retryText)
+						go b.say(ps.text)
 					}
 				case "me":
 					b.mu.Lock()
 					b.offlineMeNoOp = true
-					retryText := b.pendingSayText
-					retryTarget := b.pendingSayTarget
-					b.pendingSayText = ""
-					b.pendingSayTarget = ""
+					ps, ok := b.popPendingSayLocked(p.CommandOrigin.UUID)
 					b.mu.Unlock()
-					if retryText != "" && retryTarget != "" {
+					if ok && ps.text != "" && ps.target != "" {
 						handledInternal = true
-						go b.whisper(retryTarget, retryText)
+						go b.whisper(ps.target, ps.text)
 					}
 				}
+			} else if p.SuccessCount > 0 {
+				b.mu.Lock()
+				b.popPendingSayByUUIDLocked(p.CommandOrigin.UUID)
+				b.mu.Unlock()
 			}
-			if !handledInternal || !config.DedupBotReplyOn(b.cfg) {
+			if !handledInternal {
 				log.Printf("bebot: command output (success=%d): %s\n", p.SuccessCount, strings.Join(msgs, " | "))
 			}
 			b.mu.Lock()
@@ -845,6 +843,7 @@ func (b *Bot) readPackets(c *minecraft.Conn) error {
 			log.Printf("bebot: health update=%d\n", p.Health)
 			b.mu.Lock()
 			b.lastHealth = p.Health
+			b.healthKnown = true
 			b.mu.Unlock()
 		case *packet.UpdateAbilities:
 			b.mu.Lock()
@@ -858,14 +857,21 @@ func (b *Bot) readPackets(c *minecraft.Conn) error {
 			b.mu.Unlock()
 		case *packet.UpdateAttributes:
 			if p.EntityRuntimeID == b.entityID {
+				b.mu.Lock()
 				for _, attr := range p.Attributes {
-					if attr.Name == "minecraft:player.hunger" {
-						b.mu.Lock()
+					switch attr.Name {
+					case "minecraft:player.hunger":
 						b.hunger = attr.Value
 						b.hungerKnown = true
-						b.mu.Unlock()
+					case "minecraft:health":
+						b.lastHealth = int32(attr.Value)
+						b.healthKnown = true
+					case "minecraft:movement":
+						b.serverSpeed = attr.Value
+						b.serverSpeedKnown = true
 					}
 				}
+				b.mu.Unlock()
 			}
 		case *packet.MobEffect:
 			if p.EntityRuntimeID == b.entityID {

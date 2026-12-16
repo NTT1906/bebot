@@ -15,7 +15,7 @@ import (
 
 func (b *Bot) configCmd(args []string) {
 	if len(args) == 0 {
-		b.reply("Usage: cfg <key> [value] | cfg list | cfg save (e.g. 'cfg mining.timeout_sec 20')")
+		b.reply("Usage: cfg <key> [value] | cfg list | cfg save (e.g. 'cfg behaviour.mining.timeout_sec 20')")
 		return
 	}
 	if strings.EqualFold(args[0], "save") {
@@ -293,7 +293,7 @@ func resetNumericDefault(key string, fv reflect.Value) error {
 		switch norm {
 		case "behaviour.walk_speed":
 			def = 0.15
-		case "mining.timeout_sec":
+		case "behaviour.mining.timeout_sec":
 			def = 3.0
 		case "behaviour.pathfinding.weights.walk_cardinal":
 			def = w.WalkCardinal
@@ -354,8 +354,12 @@ func defaultBoolValue(key string, cfg config.Config) (bool, bool) {
 		return config.PathfindingAllowDropsOn(cfg), true
 	case "behaviour.pathfinding.allow_gap_jumps":
 		return config.PathfindingAllowGapJumpsOn(cfg), true
+	case "behaviour.pathfinding.silent_logs":
+		return config.PathfindingSilentLogsOn(cfg), true
 	case "debug.dump.packet.text":
 		return config.DebugDumpPacketTextOn(cfg), true
+	case "debug.dump.packet.sub_chunk_request":
+		return config.DebugDumpPacketSubChunkRequestOn(cfg), true
 	default:
 		return false, false
 	}

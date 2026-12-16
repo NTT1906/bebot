@@ -9,6 +9,8 @@ import (
 	"math"
 	"sync"
 
+	"bebot/src/config"
+
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
@@ -642,6 +644,7 @@ func readVarint32(r *bytes.Reader) (int32, error) {
 func (b *Bot) requestSubChunks(center protocol.SubChunkPos, offsets []protocol.SubChunkOffset) {
 	b.mu.Lock()
 	c := b.conn
+	logReq := tracePackets && config.DebugDumpPacketSubChunkRequestOn(b.cfg)
 	b.mu.Unlock()
 	if c == nil || len(offsets) == 0 {
 		return
@@ -654,10 +657,8 @@ func (b *Bot) requestSubChunks(center protocol.SubChunkPos, offsets []protocol.S
 	}
 	if err := c.WritePacket(pk); err != nil {
 		log.Printf("bebot: failed to send SubChunkRequest: %v\n", err)
-	} else {
-		if tracePackets {
-			log.Printf("bebot: sent SubChunkRequest for %d sub-chunks around center %v\n", len(offsets), center)
-		}
+	} else if logReq {
+		log.Printf("bebot: sent SubChunkRequest for %d sub-chunks around center %v\n", len(offsets), center)
 	}
 }
 
