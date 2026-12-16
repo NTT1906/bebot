@@ -11,7 +11,23 @@ import (
 
 func (b *Bot) configCmd(args []string) {
 	if len(args) == 0 {
-		b.reply("Usage: cfg <key> [value] | cfg list (e.g. 'cfg mining.timeout_sec 20')")
+		b.reply("Usage: cfg <key> [value] | cfg list | cfg save (e.g. 'cfg mining.timeout_sec 20')")
+		return
+	}
+	if strings.EqualFold(args[0], "save") {
+		b.mu.Lock()
+		cfgCopy := b.cfg
+		cfgPath := b.configPath
+		b.mu.Unlock()
+		if cfgPath == "" {
+			b.reply("[Config] No config file path configured.")
+			return
+		}
+		if err := config.SaveConfig(cfgPath, cfgCopy); err != nil {
+			b.reply(fmt.Sprintf("[Config] Failed to save %s: %v", cfgPath, err))
+			return
+		}
+		b.reply(fmt.Sprintf("[Config] Saved to %s.", cfgPath))
 		return
 	}
 	if strings.EqualFold(args[0], "list") {
@@ -58,19 +74,12 @@ func (b *Bot) configCmd(args []string) {
 		return
 	}
 	b.cfg = cfgCopy
+	pathOpts := pathSearchOptionsFromConfig(cfgCopy)
+	b.pathOptions = &pathOpts
 	debugDumpPacketText.Store(config.DebugDumpPacketTextOn(cfgCopy))
-	cfgPath := b.configPath
 	b.mu.Unlock()
 
-	savedNote := ""
-	if cfgPath != "" {
-		if err := config.SaveConfig(cfgPath, cfgCopy); err != nil {
-			b.reply(fmt.Sprintf("[Config] %s = %s (warning: failed to save %s: %v)", key, formatConfigValue(key, fv, cfgCopy), cfgPath, err))
-			return
-		}
-		savedNote = " (saved)"
-	}
-	b.reply(fmt.Sprintf("[Config] %s = %s%s", key, formatConfigValue(key, fv, cfgCopy), savedNote))
+	b.reply(fmt.Sprintf("[Config] %s = %s", key, formatConfigValue(key, fv, cfgCopy)))
 }
 
 func configFieldNames(sf reflect.StructField) (jsonName, tomlName string) {
@@ -87,6 +96,9 @@ func lookupConfigField(v reflect.Value, dottedKey string) (reflect.Value, error)
 	parts := strings.Split(dottedKey, ".")
 	cur := v
 	for _, part := range parts {
+		if strings.EqualFold(part, "behavior") {
+			part = "behaviour"
+		}
 		for cur.Kind() == reflect.Pointer {
 			if cur.IsNil() {
 				cur.Set(reflect.New(cur.Type().Elem()))
@@ -220,6 +232,7 @@ func resetNumericDefault(key string, fv reflect.Value) error {
 
 func defaultBoolValue(key string, cfg config.Config) (bool, bool) {
 	norm := strings.ToLower(strings.ReplaceAll(key, "-", "_"))
+	norm = strings.ReplaceAll(norm, "behavior.", "behaviour.")
 	switch norm {
 	case "commands_via_chat":
 		return false, true

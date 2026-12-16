@@ -362,12 +362,13 @@ Examples:
   bebot cmd /time set day`,
 
 	"config": `§6=== Help: config / cfg ===§r
-Description: Gets, sets, or lists runtime configuration values and saves them to the config file.
+Description: Gets, sets (in memory), lists, or saves runtime configuration values.
 Aliases: cfg
-Syntax: cfg <key> [value] | cfg list
+Syntax: cfg <key> [value] | cfg list | cfg save
 Examples:
   bebot cfg mining.timeout_sec 20
   bebot cfg behaviour.pathfinding.allow_diagonals false
+  bebot cfg save
   bebot cfg list`,
 
 	"payback": `§6=== Help: payback ===§r

@@ -589,11 +589,20 @@ func (b *Bot) onSegmentCompleteLocked() (jump bool, replyMsg string) {
 	}
 
 	// No further progress could be made
+	missingCount := 0
+	if b.chunkCache != nil && b.chunkCache.IsEnabled() {
+		missingCount = len(b.chunkCache.MissingOffsets())
+	}
 	b.pathActive = false
 	b.mode = modeIdle
 	b.moving = false
 	botPos = b.pos
+	hunger := b.hunger
+	hungerKnown := b.hungerKnown
 	b.mu.Unlock()
+	opts := b.pathSearchOptions()
+	log.Printf("bebot: path segment stopped at %v towards %v (allowGapJumps=%v hunger=%.1f known=%v missingSubChunks=%d)\n",
+		curBlock, target, opts.AllowGapJumps, hunger, hungerKnown, missingCount)
 	distToFinal := math.Sqrt(dx*dx + dy*dy + dz*dz)
 	feetMap := formatFeetDebugMap(wv, vec3ToBlockPos(botPos), target)
 	if playerName != "" {

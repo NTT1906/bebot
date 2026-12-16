@@ -32,11 +32,8 @@ func TestConfigCmdGetSetAndPersist(t *testing.T) {
 	if b.cfg.Mining.TimeoutSec != 20 {
 		t.Fatalf("expected Mining.TimeoutSec=20, got %v", b.cfg.Mining.TimeoutSec)
 	}
-	if !strings.Contains(replies[len(replies)-1], "(saved)") {
-		t.Fatalf("expected saved confirmation, got %q", replies[len(replies)-1])
-	}
 
-	b.command("config behaviour.pathfinding.allow_diagonals false")
+	b.command("config behavior.pathfinding.allow_diagonals false")
 	if config.PathfindingAllowDiagonalsOn(b.cfg) {
 		t.Fatalf("expected AllowDiagonals=false")
 	}
@@ -44,6 +41,11 @@ func TestConfigCmdGetSetAndPersist(t *testing.T) {
 	b.command("cfg mining.timeout_sec")
 	if replies[len(replies)-1] != "[Config] mining.timeout_sec = 20" {
 		t.Fatalf("unexpected get reply: %q", replies[len(replies)-1])
+	}
+
+	b.command("cfg save")
+	if !strings.Contains(replies[len(replies)-1], "Saved to") {
+		t.Fatalf("expected save confirmation, got %q", replies[len(replies)-1])
 	}
 
 	reloaded, err := config.LoadConfig(cfgPath)
@@ -68,7 +70,7 @@ func TestConfigCmdGetSetAndPersist(t *testing.T) {
 	// Reset fields via magic keywords "~", "default", "def"
 	b.command("cfg behaviour.dedup_bot_reply false")
 	b.command("cfg behaviour.dedup_bot_reply ~")
-	if b.cfg.Behaviour.DedupBotReply != nil || replies[len(replies)-1] != "[Config] behaviour.dedup_bot_reply = <default: true> (saved)" {
+	if b.cfg.Behaviour.DedupBotReply != nil || replies[len(replies)-1] != "[Config] behaviour.dedup_bot_reply = <default: true>" {
 		t.Fatalf("expected ~ to reset dedup_bot_reply to nil/<default: true>, got ptr=%v reply=%q", b.cfg.Behaviour.DedupBotReply, replies[len(replies)-1])
 	}
 	b.command("cfg mining.timeout_sec default")
