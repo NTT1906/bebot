@@ -31,13 +31,15 @@ func (b *Bot) say(s string) {
 	}
 	var err error
 	if id.XUID == "" {
-		err = c.WritePacket(&packet.Chat{
-			SignedChat: protocol.SignedChat{
-				MessageID:    uuid.NewString(),
-				ScanText:     s,
-				RedactedText: s,
-				AuthorName:   name,
+		err = c.WritePacket(&packet.CommandRequest{
+			CommandLine: "/say " + s,
+			CommandOrigin: protocol.CommandOrigin{
+				Origin:         protocol.CommandOriginPlayer,
+				UUID:           uuid.New(),
+				PlayerUniqueID: 0,
 			},
+			Internal: false,
+			Version:  "latest",
 		})
 	} else {
 		err = c.WritePacket(&packet.Text{
