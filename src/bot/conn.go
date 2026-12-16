@@ -77,8 +77,10 @@ func pingServer(ctx context.Context, address string) (netproto.ServerPong, strin
 }
 
 func (b *Bot) connectLocal(ctx context.Context) error {
+	logger := slog.New(slog.NewTextHandler(log.Writer(), &slog.HandlerOptions{Level: slog.LevelDebug}))
 	cfg := discovery.ListenConfig{
 		NetworkID: rand.Uint64(),
+		Log:       logger,
 	}
 	d, err := cfg.Listen("0.0.0.0:0")
 	if err != nil {
@@ -147,7 +149,6 @@ DiscoveryLoop:
 		bskin.FillClientDataSkin(&clientData, skin)
 	}
 
-	logger := slog.New(slog.NewTextHandler(log.Writer(), &slog.HandlerOptions{Level: slog.LevelDebug}))
 	dialer := minecraft.Dialer{
 		ErrorLog: logger,
 		ClientData: clientData,
@@ -169,6 +170,7 @@ DiscoveryLoop:
 	network := minecraft.NetherNet{
 		Signaling: d,
 		Dialer: nethernet.Dialer{
+			Log:                     logger,
 			AllowIdentitylessServer: true,
 		},
 	}

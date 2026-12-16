@@ -411,8 +411,8 @@ func (b *Bot) reply(message string) {
 			b.say(line)
 		}
 
-		if len(lines) > 1 && i < len(lines)-1 {
-			time.Sleep(60 * time.Millisecond)
+		if (target != "" || !fromConsole) && len(lines) > 1 && i < len(lines)-1 {
+			time.Sleep(15 * time.Millisecond)
 		}
 	}
 }

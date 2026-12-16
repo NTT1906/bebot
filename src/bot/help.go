@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"time"
 )
 
 var commandHelpDocs = map[string]string{
@@ -643,11 +642,8 @@ func (b *Bot) helpCmd(p []string) {
 			return
 		case "all":
 			go func() {
-				for i, page := range pages {
+				for _, page := range pages {
 					b.reply(strings.Join(page, "\n"))
-					if i < len(pages)-1 {
-						time.Sleep(300 * time.Millisecond)
-					}
 				}
 			}()
 			return
