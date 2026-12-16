@@ -404,7 +404,7 @@ func (b *Bot) pathFollowTick(c *minecraft.Conn) (jump bool, replyMsg string) {
 	if (isStepUpMove || isClimbUpMove || isHigherWP) && (hDist <= 1.25 || isClimbUpMove) {
 		jump = true
 	}
-	if isGapJumpMove && b.canGapJumpLocked() {
+	if isGapJumpMove {
 		fromCenterX := float32(curMove.From.X()) + 0.5
 		fromCenterZ := float32(curMove.From.Z()) + 0.5
 		fx := b.pos.X() - fromCenterX

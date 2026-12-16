@@ -158,7 +158,8 @@ type SearchOptions struct {
 	Timeout        time.Duration // Time budget for the search (default 50ms)
 	AllowDiagonals bool          // Allow diagonal horizontal walking (default false)
 	AllowDrops     bool          // Allow -1..-3 Y drops off ledges (default true)
-	AllowGapJumps  bool          // Allow 1-2 block gap jumps when no walk path exists (default true)
+	AllowGapJumps  bool          // Allow 1-block gap jumps when no walk path exists (default true)
+	AllowSprintGap bool          // Allow 2-block sprint gap jumps when hunger > 6 (default true)
 	Weights        Weights       // Movement costs; zero values use defaults
 }
 
@@ -182,6 +183,7 @@ func DefaultSearchOptions() SearchOptions {
 		AllowDiagonals: false, // Cardinal-only navigation prevents 0.6x0.6 bounding box from cutting into wall corners
 		AllowDrops:     true,
 		AllowGapJumps:  true,
+		AllowSprintGap: true,
 		Weights:        DefaultWeights(),
 	}
 }

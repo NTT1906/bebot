@@ -39,17 +39,16 @@ func (b *Bot) say(s string) {
 	}
 	var err error
 	if id.XUID == "" {
-		cleanMsg := strings.TrimPrefix(s, "[Bebot] ")
 		if noOp && meNoOp && target != "" {
-			b.whisper(target, cleanMsg)
+			b.whisper(target, s)
 			return
 		}
-		cmdLine := "/say " + cleanMsg
-		if noOp || strings.HasPrefix(strings.TrimSpace(cleanMsg), "[") {
-			cmdLine = "/me | " + cleanMsg
+		cmdLine := "/say " + s
+		if noOp || strings.HasPrefix(strings.TrimSpace(s), "[") {
+			cmdLine = "/me | " + s
 		}
 		b.mu.Lock()
-		b.pendingSayText = cleanMsg
+		b.pendingSayText = s
 		b.pendingSayTarget = target
 		b.mu.Unlock()
 		err = c.WritePacket(&packet.CommandRequest{

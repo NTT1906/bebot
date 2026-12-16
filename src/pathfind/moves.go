@@ -276,7 +276,11 @@ func GetNeighbors(w WorldView, curr protocol.BlockPos, opts SearchOptions) []Mov
 				continue
 			}
 
-			for gap := int32(1); gap <= 2; gap++ {
+			maxGap := int32(1)
+			if opts.AllowSprintGap {
+				maxGap = 2
+			}
+			for gap := int32(1); gap <= maxGap; gap++ {
 				// Every block across the gap (feet, head, jump headroom) must be pure air.
 				airClear := true
 				for k := int32(1); k <= gap; k++ {

@@ -191,6 +191,7 @@ type Bot struct {
 	emoteNextTick                uint64
 	selfUUID                     uuid.UUID
 	configPath                   string
+	savedCfg                     config.Config
 	skinPath                     string
 	reconnectDelay               time.Duration
 	xblCache                     *mauth.XBLTokenCache
@@ -292,10 +293,10 @@ func (b *Bot) pathSearchOptions() pathfind.SearchOptions {
 		opts = *b.pathOptions
 	}
 	b.mu.Lock()
-	canJump := b.canGapJumpLocked()
+	canSprintGap := b.canGapJumpLocked()
 	b.mu.Unlock()
-	if !canJump {
-		opts.AllowGapJumps = false
+	if !canSprintGap {
+		opts.AllowSprintGap = false
 	}
 	return opts
 }
@@ -318,6 +319,7 @@ func pathSearchOptionsFromConfig(cfg config.Config) pathfind.SearchOptions {
 	}
 	if pf.AllowGapJumps != nil {
 		opts.AllowGapJumps = *pf.AllowGapJumps
+		opts.AllowSprintGap = *pf.AllowGapJumps
 	}
 
 	w := pf.Weights.Sanitized()
@@ -426,6 +428,7 @@ func New(opts Options) *Bot {
 		waypoints:                 waypoint.LoadWaypoints(waypoint.DefaultWaypointsFile),
 		emotes:                    loadEmotes(DefaultEmotesFile),
 		configPath:                opts.ConfigPath,
+		savedCfg:                  opts.Config,
 		skinPath:                  opts.SkinPath,
 		xblCache:                  opts.XBLCache,
 		xstsCachePath:             xstsCache,

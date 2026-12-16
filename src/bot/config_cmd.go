@@ -1,12 +1,16 @@
 package bot
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
 	"reflect"
 	"strconv"
 	"strings"
 
 	"bebot/src/config"
+
+	"github.com/pelletier/go-toml"
 )
 
 func (b *Bot) configCmd(args []string) {
@@ -17,25 +21,30 @@ func (b *Bot) configCmd(args []string) {
 	if strings.EqualFold(args[0], "save") {
 		b.mu.Lock()
 		cfgCopy := b.cfg
+		savedCopy := b.savedCfg
 		cfgPath := b.configPath
 		b.mu.Unlock()
 		if cfgPath == "" {
 			b.reply("[Config] No config file path configured.")
 			return
 		}
-		if err := config.SaveConfig(cfgPath, cfgCopy); err != nil {
+		if err := saveConfigDiff(cfgPath, savedCopy, cfgCopy); err != nil {
 			b.reply(fmt.Sprintf("[Config] Failed to save %s: %v", cfgPath, err))
 			return
 		}
+		b.mu.Lock()
+		b.savedCfg = cfgCopy
+		b.mu.Unlock()
 		b.reply(fmt.Sprintf("[Config] Saved to %s.", cfgPath))
 		return
 	}
 	if strings.EqualFold(args[0], "list") {
 		b.mu.Lock()
 		cfg := b.cfg
+		saved := b.savedCfg
 		b.mu.Unlock()
 		var lines []string
-		collectConfigKeys(reflect.ValueOf(cfg), "", &lines)
+		collectConfigKeysWithDiff(reflect.ValueOf(cfg), reflect.ValueOf(saved), "", cfg, saved, &lines)
 		b.reply(strings.Join(lines, "\n"))
 		return
 	}
@@ -44,13 +53,19 @@ func (b *Bot) configCmd(args []string) {
 	if len(args) == 1 {
 		b.mu.Lock()
 		cfg := b.cfg
+		saved := b.savedCfg
 		b.mu.Unlock()
 		fv, err := lookupConfigField(reflect.ValueOf(&cfg).Elem(), key)
 		if err != nil {
 			b.reply(fmt.Sprintf("[Config] %v", err))
 			return
 		}
-		b.reply(fmt.Sprintf("[Config] %s = %s", key, formatConfigValue(key, fv, cfg)))
+		sfv, _ := lookupConfigField(reflect.ValueOf(&saved).Elem(), key)
+		valStr := formatConfigValue(key, fv, cfg)
+		if sfv.IsValid() && valStr != formatConfigValue(key, sfv, saved) {
+			valStr += " *"
+		}
+		b.reply(fmt.Sprintf("[Config] %s = %s", key, valStr))
 		return
 	}
 
@@ -80,6 +95,86 @@ func (b *Bot) configCmd(args []string) {
 	b.mu.Unlock()
 
 	b.reply(fmt.Sprintf("[Config] %s = %s", key, formatConfigValue(key, fv, cfgCopy)))
+}
+
+// saveConfigDiff merges only keys that changed between prev and cur into the
+// existing config file on disk, preserving existing keys and avoiding writing
+// unrelated unset defaults.
+func saveConfigDiff(path string, prev, cur config.Config) error {
+	isTOML := strings.HasSuffix(strings.ToLower(path), ".toml")
+	root := make(map[string]any)
+	if data, err := os.ReadFile(path); err == nil && len(strings.TrimSpace(string(data))) > 0 {
+		if isTOML {
+			if tree, terr := toml.LoadBytes(data); terr == nil {
+				root = tree.ToMap()
+			}
+		} else {
+			_ = json.Unmarshal(data, &root)
+		}
+	}
+	if _, ok := root["version"]; !ok {
+		v := cur.Version
+		if v <= 0 {
+			v = config.CurrentConfigVersion
+		}
+		root["version"] = v
+	}
+	applyStructDiff(reflect.ValueOf(prev), reflect.ValueOf(cur), root, isTOML)
+
+	if isTOML {
+		out, err := toml.Marshal(root)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(path, out, 0644)
+	}
+	out, err := json.MarshalIndent(root, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, out, 0644)
+}
+
+func applyStructDiff(prev, cur reflect.Value, dst map[string]any, isTOML bool) {
+	t := cur.Type()
+	for i := 0; i < t.NumField(); i++ {
+		sf := t.Field(i)
+		jn, tn := configFieldNames(sf)
+		if jn == "" || jn == "-" {
+			continue
+		}
+		key := jn
+		if isTOML && tn != "" {
+			key = tn
+		}
+		pf := prev.Field(i)
+		cf := cur.Field(i)
+		if cf.Kind() == reflect.Struct {
+			sub, _ := dst[key].(map[string]any)
+			if sub == nil {
+				sub = make(map[string]any)
+			}
+			applyStructDiff(pf, cf, sub, isTOML)
+			if len(sub) > 0 {
+				dst[key] = sub
+			} else {
+				delete(dst, key)
+			}
+			continue
+		}
+		if reflect.DeepEqual(pf.Interface(), cf.Interface()) {
+			continue
+		}
+		if cf.Kind() == reflect.Pointer {
+			if cf.IsNil() {
+				delete(dst, key)
+			} else {
+				dst[key] = cf.Elem().Interface()
+			}
+			continue
+		}
+		dst[key] = cf.Interface()
+	}
 }
 
 func configFieldNames(sf reflect.StructField) (jsonName, tomlName string) {
@@ -176,6 +271,7 @@ func setConfigField(key string, fv reflect.Value, raw string) error {
 
 func resetNumericDefault(key string, fv reflect.Value) error {
 	norm := strings.ToLower(strings.ReplaceAll(key, "-", "_"))
+	norm = strings.ReplaceAll(norm, "behavior.", "behaviour.")
 	w := config.DefaultPathfindingWeights()
 	switch fv.Kind() {
 	case reflect.Int, reflect.Int32, reflect.Int64:
@@ -217,6 +313,8 @@ func resetNumericDefault(key string, fv reflect.Value) error {
 			def = w.ClimbUp
 		case "behaviour.pathfinding.weights.climb_down":
 			def = w.ClimbDown
+		case "behaviour.pathfinding.weights.gap_jump":
+			def = w.GapJump
 		case "behaviour.pathfinding.weights.vertical":
 			def = w.Vertical
 		}
@@ -254,6 +352,8 @@ func defaultBoolValue(key string, cfg config.Config) (bool, bool) {
 		return config.PathfindingAllowDiagonalsOn(cfg), true
 	case "behaviour.pathfinding.allow_drops":
 		return config.PathfindingAllowDropsOn(cfg), true
+	case "behaviour.pathfinding.allow_gap_jumps":
+		return config.PathfindingAllowGapJumpsOn(cfg), true
 	case "debug.dump.packet.text":
 		return config.DebugDumpPacketTextOn(cfg), true
 	default:
@@ -281,24 +381,20 @@ func formatConfigValue(key string, fv reflect.Value, cfg config.Config) string {
 	}
 }
 
-func collectConfigKeys(v reflect.Value, prefix string, out *[]string) {
-	if cfg, ok := v.Interface().(config.Config); ok {
-		collectConfigKeysWithRoot(v, prefix, cfg, out)
-		return
-	}
-}
-
-func collectConfigKeysWithRoot(v reflect.Value, prefix string, cfg config.Config, out *[]string) {
-	if v.Kind() == reflect.Pointer {
-		if v.IsNil() {
+func collectConfigKeysWithDiff(curV, savedV reflect.Value, prefix string, curCfg, savedCfg config.Config, out *[]string) {
+	if curV.Kind() == reflect.Pointer {
+		if curV.IsNil() {
 			return
 		}
-		v = v.Elem()
+		curV = curV.Elem()
 	}
-	if v.Kind() != reflect.Struct {
+	if savedV.Kind() == reflect.Pointer && !savedV.IsNil() {
+		savedV = savedV.Elem()
+	}
+	if curV.Kind() != reflect.Struct {
 		return
 	}
-	t := v.Type()
+	t := curV.Type()
 	for i := 0; i < t.NumField(); i++ {
 		sf := t.Field(i)
 		jn, _ := configFieldNames(sf)
@@ -309,11 +405,19 @@ func collectConfigKeysWithRoot(v reflect.Value, prefix string, cfg config.Config
 		if prefix != "" {
 			fullKey = prefix + "." + jn
 		}
-		fv := v.Field(i)
-		if fv.Kind() == reflect.Struct {
-			collectConfigKeysWithRoot(fv, fullKey, cfg, out)
+		cf := curV.Field(i)
+		var pf reflect.Value
+		if savedV.IsValid() && savedV.Kind() == reflect.Struct {
+			pf = savedV.Field(i)
+		}
+		if cf.Kind() == reflect.Struct {
+			collectConfigKeysWithDiff(cf, pf, fullKey, curCfg, savedCfg, out)
 			continue
 		}
-		*out = append(*out, fmt.Sprintf("%s = %s", fullKey, formatConfigValue(fullKey, fv, cfg)))
+		curStr := formatConfigValue(fullKey, cf, curCfg)
+		if pf.IsValid() && curStr != formatConfigValue(fullKey, pf, savedCfg) {
+			curStr += " *"
+		}
+		*out = append(*out, fmt.Sprintf("%s = %s", fullKey, curStr))
 	}
 }

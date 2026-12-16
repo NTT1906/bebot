@@ -17,10 +17,14 @@ func TestConfigCmdGetSetAndPersist(t *testing.T) {
 			Port int    `json:"port" toml:"port"`
 		}{Host: "127.0.0.1", Port: 19132},
 	}
+	if err := config.SaveConfig(cfgPath, cfg); err != nil {
+		t.Fatalf("SaveConfig failed: %v", err)
+	}
 
 	var replies []string
 	b := &Bot{
 		cfg:         cfg,
+		savedCfg:    cfg,
 		configPath:  cfgPath,
 		fromConsole: true,
 		testReplyHook: func(msg string) {
@@ -33,13 +37,18 @@ func TestConfigCmdGetSetAndPersist(t *testing.T) {
 		t.Fatalf("expected Mining.TimeoutSec=20, got %v", b.cfg.Mining.TimeoutSec)
 	}
 
+	b.command("cfg list")
+	if !strings.Contains(replies[len(replies)-1], "mining.timeout_sec = 20 *") {
+		t.Fatalf("expected unsaved change to be marked with *, got %q", replies[len(replies)-1])
+	}
+
 	b.command("config behavior.pathfinding.allow_diagonals false")
 	if config.PathfindingAllowDiagonalsOn(b.cfg) {
 		t.Fatalf("expected AllowDiagonals=false")
 	}
 
 	b.command("cfg mining.timeout_sec")
-	if replies[len(replies)-1] != "[Config] mining.timeout_sec = 20" {
+	if replies[len(replies)-1] != "[Config] mining.timeout_sec = 20 *" {
 		t.Fatalf("unexpected get reply: %q", replies[len(replies)-1])
 	}
 
