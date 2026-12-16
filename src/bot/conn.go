@@ -145,7 +145,7 @@ DiscoveryLoop:
 		},
 	}
 
-	log.Println("bebot: stage: connecting via NetherNet LAN...")
+	log.Println("bebot: stage - connecting via NetherNet LAN...")
 	network := minecraft.NetherNet{
 		Signaling: d,
 		Dialer: nethernet.Dialer{
@@ -161,7 +161,7 @@ DiscoveryLoop:
 		return fmt.Errorf("dial local: %s", ExplainError(err))
 	}
 
-	log.Println("bebot: stage: login complete; finishing loading screen...")
+	log.Println("bebot: stage - login complete; finishing loading screen...")
 	b.mu.Lock()
 	b.conn = c
 	b.mu.Unlock()
@@ -183,13 +183,13 @@ DiscoveryLoop:
 		return fmt.Errorf("flush loading screen: %s", ExplainError(err))
 	}
 
-	log.Println("bebot: stage: waiting for world spawn...")
+	log.Println("bebot: stage - waiting for world spawn...")
 	spawnCtx, cancel := context.WithTimeout(ctx, 1*time.Minute)
 	defer cancel()
 	if err := c.DoSpawnContext(spawnCtx); err != nil {
 		return fmt.Errorf("spawn: %s", ExplainError(err))
 	}
-	log.Println("bebot: stage: world spawn ok")
+	log.Println("bebot: stage - world spawn ok")
 
 	renderDist := b.cfg.RenderDistance()
 	_ = c.WritePacket(&packet.RequestChunkRadius{ChunkRadius: renderDist, MaxChunkRadius: uint8(renderDist)})
@@ -368,7 +368,7 @@ func (b *Bot) connect(ctx context.Context) error {
 		},
 	}
 
-	log.Printf("bebot: stage: %s handshake + login...\n", transport)
+	log.Printf("bebot: stage - %s handshake + login...\n", transport)
 	dialCtx, cancelDial := context.WithTimeout(ctx, 5*time.Minute)
 	if b.source != nil && b.xblCache != nil {
 		dialCtx = mauth.WithXBLTokenCache(dialCtx, b.xblCache)
@@ -381,7 +381,7 @@ func (b *Bot) connect(ctx context.Context) error {
 	if b.source != nil && b.xblCache != nil {
 		bauth.SaveXBLCache(b.xstsCachePath, b.xblCache)
 	}
-	log.Println("bebot: stage: login complete; finishing loading screen...")
+	log.Println("bebot: stage - login complete; finishing loading screen...")
 	b.mu.Lock()
 	b.conn = c
 	b.mu.Unlock()
@@ -403,13 +403,13 @@ func (b *Bot) connect(ctx context.Context) error {
 		return fmt.Errorf("flush loading screen: %s", ExplainError(err))
 	}
 
-	log.Println("bebot: stage: waiting for world spawn...")
+	log.Println("bebot: stage - waiting for world spawn...")
 	spawnCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	if err := c.DoSpawnContext(spawnCtx); err != nil {
 		return fmt.Errorf("spawn: %s", ExplainError(err))
 	}
-	log.Println("bebot: stage: world spawn ok")
+	log.Println("bebot: stage - world spawn ok")
 
 	renderDist := b.cfg.RenderDistance()
 	_ = c.WritePacket(&packet.RequestChunkRadius{ChunkRadius: renderDist, MaxChunkRadius: uint8(renderDist)})
