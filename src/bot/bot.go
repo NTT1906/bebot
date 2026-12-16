@@ -108,6 +108,7 @@ type Bot struct {
 	whisperTarget                string
 	commandSender                string
 	offlineSayNoOp               bool
+	offlineMeNoOp                bool
 	pendingSayText               string
 	pendingSayTarget             string
 	focusActive                  bool

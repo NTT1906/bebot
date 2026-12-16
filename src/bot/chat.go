@@ -21,6 +21,7 @@ func (b *Bot) say(s string) {
 	c := b.conn
 	name := b.botName
 	noOp := b.offlineSayNoOp
+	meNoOp := b.offlineMeNoOp
 	target := b.commandSender
 	if target == "" {
 		target = b.cfg.Superuser
@@ -36,16 +37,20 @@ func (b *Bot) say(s string) {
 	}
 	var err error
 	if id.XUID == "" {
-		if noOp && target != "" {
+		if noOp && meNoOp && target != "" {
 			b.whisper(target, s)
 			return
+		}
+		cmdLine := "/say " + s
+		if noOp {
+			cmdLine = "/me " + s
 		}
 		b.mu.Lock()
 		b.pendingSayText = s
 		b.pendingSayTarget = target
 		b.mu.Unlock()
 		err = c.WritePacket(&packet.CommandRequest{
-			CommandLine: "/say " + s,
+			CommandLine: cmdLine,
 			CommandOrigin: protocol.CommandOrigin{
 				Origin:         protocol.CommandOriginPlayer,
 				UUID:           uuid.New(),
@@ -299,6 +304,7 @@ func (b *Bot) handleTextPacket(p *packet.Text) {
 		if strings.Contains(p.Message, "commands.op.message") {
 			b.mu.Lock()
 			b.offlineSayNoOp = false
+			b.offlineMeNoOp = false
 			b.mu.Unlock()
 			return
 		}
