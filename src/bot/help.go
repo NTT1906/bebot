@@ -361,6 +361,15 @@ Examples:
   bebot cmd w @a hi
   bebot cmd /time set day`,
 
+	"config": `§6=== Help: config / cfg ===§r
+Description: Gets, sets, or lists runtime configuration values and saves them to the config file.
+Aliases: cfg
+Syntax: cfg <key> [value] | cfg list
+Examples:
+  bebot cfg mining.timeout_sec 20
+  bebot cfg behaviour.pathfinding.allow_diagonals false
+  bebot cfg list`,
+
 	"payback": `§6=== Help: payback ===§r
 Description: Toggles retaliatory combat; when attacked by an entity, the bot immediately hits back.
 Syntax: payback [on|off]
@@ -620,6 +629,7 @@ func (b *Bot) helpCmd(p []string) {
 			"players / list / nearby / radar - list/track online players",
 			"say <message> - send a chat message",
 			"cmd <command> - run a Minecraft slash command",
+			"config / cfg <key> [value] - get, set, or list config",
 			"payback [on|off] - fight back when attacked",
 			"autofish [on|off] - toggle auto-fishing",
 			"kill <target> <cps> / stopkill - attack a player",

@@ -638,6 +638,8 @@ func (b *Bot) commandInternal(line string, bypassFocus bool) {
 			return
 		}
 		b.runCommand(strings.Join(p[1:], " "))
+	case "config", "cfg":
+		b.configCmd(p[1:])
 	case "stopkill":
 		b.mu.Lock()
 		b.killTarget = ""

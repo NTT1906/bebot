@@ -1,0 +1,202 @@
+package bot
+
+import (
+	"fmt"
+	"reflect"
+	"strconv"
+	"strings"
+
+	"bebot/src/config"
+)
+
+func (b *Bot) configCmd(args []string) {
+	if len(args) == 0 {
+		b.reply("Usage: cfg <key> [value] | cfg list (e.g. 'cfg mining.timeout_sec 20')")
+		return
+	}
+	if strings.EqualFold(args[0], "list") {
+		b.mu.Lock()
+		cfg := b.cfg
+		b.mu.Unlock()
+		var lines []string
+		collectConfigKeys(reflect.ValueOf(cfg), "", &lines)
+		b.reply(strings.Join(lines, "\n"))
+		return
+	}
+
+	key := strings.TrimSpace(args[0])
+	if len(args) == 1 {
+		b.mu.Lock()
+		cfg := b.cfg
+		b.mu.Unlock()
+		fv, err := lookupConfigField(reflect.ValueOf(&cfg).Elem(), key)
+		if err != nil {
+			b.reply(fmt.Sprintf("[Config] %v", err))
+			return
+		}
+		b.reply(fmt.Sprintf("[Config] %s = %s", key, formatConfigValue(fv)))
+		return
+	}
+
+	if strings.EqualFold(key, "version") {
+		b.reply("[Config] 'version' is read-only.")
+		return
+	}
+
+	rawVal := strings.Join(args[1:], " ")
+	b.mu.Lock()
+	cfgCopy := b.cfg
+	fv, err := lookupConfigField(reflect.ValueOf(&cfgCopy).Elem(), key)
+	if err != nil {
+		b.mu.Unlock()
+		b.reply(fmt.Sprintf("[Config] %v", err))
+		return
+	}
+	if err := setConfigField(fv, rawVal); err != nil {
+		b.mu.Unlock()
+		b.reply(fmt.Sprintf("[Config] invalid value for %s: %v", key, err))
+		return
+	}
+	b.cfg = cfgCopy
+	cfgPath := b.configPath
+	b.mu.Unlock()
+
+	savedNote := ""
+	if cfgPath != "" {
+		if err := config.SaveConfig(cfgPath, cfgCopy); err != nil {
+			b.reply(fmt.Sprintf("[Config] %s = %s (warning: failed to save %s: %v)", key, formatConfigValue(fv), cfgPath, err))
+			return
+		}
+		savedNote = " (saved)"
+	}
+	b.reply(fmt.Sprintf("[Config] %s = %s%s", key, formatConfigValue(fv), savedNote))
+}
+
+func configFieldNames(sf reflect.StructField) (jsonName, tomlName string) {
+	if tag := sf.Tag.Get("json"); tag != "" {
+		jsonName = strings.Split(tag, ",")[0]
+	}
+	if tag := sf.Tag.Get("toml"); tag != "" {
+		tomlName = strings.Split(tag, ",")[0]
+	}
+	return jsonName, tomlName
+}
+
+func lookupConfigField(v reflect.Value, dottedKey string) (reflect.Value, error) {
+	parts := strings.Split(dottedKey, ".")
+	cur := v
+	for _, part := range parts {
+		for cur.Kind() == reflect.Pointer {
+			if cur.IsNil() {
+				cur.Set(reflect.New(cur.Type().Elem()))
+			}
+			cur = cur.Elem()
+		}
+		if cur.Kind() != reflect.Struct {
+			return reflect.Value{}, fmt.Errorf("unknown key %q", dottedKey)
+		}
+		t := cur.Type()
+		found := false
+		for i := 0; i < t.NumField(); i++ {
+			sf := t.Field(i)
+			jn, tn := configFieldNames(sf)
+			if jn == "-" {
+				continue
+			}
+			if strings.EqualFold(part, jn) || (tn != "" && strings.EqualFold(part, tn)) || strings.EqualFold(part, sf.Name) {
+				cur = cur.Field(i)
+				found = true
+				break
+			}
+		}
+		if !found {
+			return reflect.Value{}, fmt.Errorf("unknown key %q", dottedKey)
+		}
+	}
+	return cur, nil
+}
+
+func setConfigField(fv reflect.Value, raw string) error {
+	if fv.Kind() == reflect.Pointer && fv.Type().Elem().Kind() == reflect.Bool {
+		b, err := strconv.ParseBool(strings.TrimSpace(raw))
+		if err != nil {
+			return err
+		}
+		ptr := reflect.New(fv.Type().Elem())
+		ptr.Elem().SetBool(b)
+		fv.Set(ptr)
+		return nil
+	}
+	switch fv.Kind() {
+	case reflect.Bool:
+		b, err := strconv.ParseBool(strings.TrimSpace(raw))
+		if err != nil {
+			return err
+		}
+		fv.SetBool(b)
+	case reflect.Int, reflect.Int32, reflect.Int64:
+		n, err := strconv.ParseInt(strings.TrimSpace(raw), 10, fv.Type().Bits())
+		if err != nil {
+			return err
+		}
+		fv.SetInt(n)
+	case reflect.Float32, reflect.Float64:
+		f, err := strconv.ParseFloat(strings.TrimSpace(raw), fv.Type().Bits())
+		if err != nil {
+			return err
+		}
+		fv.SetFloat(f)
+	case reflect.String:
+		fv.SetString(raw)
+	default:
+		return fmt.Errorf("field type %s cannot be set directly", fv.Type())
+	}
+	return nil
+}
+
+func formatConfigValue(fv reflect.Value) string {
+	if fv.Kind() == reflect.Pointer {
+		if fv.IsNil() {
+			return "<default>"
+		}
+		fv = fv.Elem()
+	}
+	switch fv.Kind() {
+	case reflect.String:
+		return fmt.Sprintf("%q", fv.String())
+	case reflect.Float32, reflect.Float64:
+		return strconv.FormatFloat(fv.Float(), 'f', -1, fv.Type().Bits())
+	default:
+		return fmt.Sprintf("%v", fv.Interface())
+	}
+}
+
+func collectConfigKeys(v reflect.Value, prefix string, out *[]string) {
+	if v.Kind() == reflect.Pointer {
+		if v.IsNil() {
+			return
+		}
+		v = v.Elem()
+	}
+	if v.Kind() != reflect.Struct {
+		return
+	}
+	t := v.Type()
+	for i := 0; i < t.NumField(); i++ {
+		sf := t.Field(i)
+		jn, _ := configFieldNames(sf)
+		if jn == "" || jn == "-" {
+			continue
+		}
+		fullKey := jn
+		if prefix != "" {
+			fullKey = prefix + "." + jn
+		}
+		fv := v.Field(i)
+		if fv.Kind() == reflect.Struct {
+			collectConfigKeys(fv, fullKey, out)
+			continue
+		}
+		*out = append(*out, fmt.Sprintf("%s = %s", fullKey, formatConfigValue(fv)))
+	}
+}
