@@ -151,6 +151,7 @@ type Config struct {
 		ReconnectBaseDelayMs   int               `json:"reconnect_base_delay_ms" toml:"reconnect-base-delay-ms"`
 		ServerStallThresholdMs int               `json:"server_stall_threshold_ms" toml:"server-stall-threshold-ms"`
 		NearestPlayerScanTicks int               `json:"nearest_player_scan_ticks" toml:"nearest-player-scan-ticks"`
+		DedupBotReply          *bool             `json:"dedup_bot_reply,omitempty" toml:"dedup-bot-reply,omitempty"`
 		PaletteLoad            *bool             `json:"palette_load,omitempty" toml:"palette-load,omitempty"`
 		ChunkLoad              *bool             `json:"chunk_load,omitempty" toml:"chunk-load,omitempty"`
 		Pathfinding            PathfindingConfig `json:"pathfinding" toml:"pathfinding"`
@@ -181,6 +182,15 @@ func PaletteLoadOn(cfg Config) bool {
 		return true
 	}
 	return *cfg.Behaviour.PaletteLoad
+}
+
+// DedupBotReplyOn reports whether incoming chat echoes of the bot's own replies
+// should be suppressed from console chat output. Defaults to true.
+func DedupBotReplyOn(cfg Config) bool {
+	if cfg.Behaviour.DedupBotReply == nil {
+		return true
+	}
+	return *cfg.Behaviour.DedupBotReply
 }
 
 // ChunkLoadOn reports whether the chunk cache should be enabled on join.

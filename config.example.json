@@ -15,6 +15,7 @@
     "reconnect_base_delay_ms": 5000,
     "server_stall_threshold_ms": 250,
     "nearest_player_scan_ticks": 5,
+    "dedup_bot_reply": true,
     "palette_load": true,
     "chunk_load": false,
     "pathfinding": {

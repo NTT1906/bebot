@@ -213,3 +213,25 @@ func TestCmdUsage(t *testing.T) {
 		t.Fatalf("unexpected replies: %v", replies)
 	}
 }
+
+func TestIsOwnEcho(t *testing.T) {
+	b := &Bot{
+		cfg:     config.Config{},
+		botName: "Bebot",
+	}
+	if !b.isOwnEcho("", "* Bebot | rejoin / reconnect - reconnect to server") {
+		t.Fatalf("expected /me echo to be detected as own echo")
+	}
+	if !b.isOwnEcho("Bebot", "hi") {
+		t.Fatalf("expected <Bebot> chat echo to be detected as own echo")
+	}
+	if b.isOwnEcho("Arie1906", "hi") {
+		t.Fatalf("did not expect other player's chat to be treated as own echo")
+	}
+
+	disabled := false
+	b.cfg.Behaviour.DedupBotReply = &disabled
+	if b.isOwnEcho("Bebot", "hi") || b.isOwnEcho("", "* Bebot | hi") {
+		t.Fatalf("expected isOwnEcho to return false when dedup_bot_reply=false")
+	}
+}

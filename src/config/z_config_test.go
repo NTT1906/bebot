@@ -481,3 +481,15 @@ func TestNearestPlayerScanTicksConfig(t *testing.T) {
 		t.Fatalf("expected custom nearest_player_scan_ticks=1, got %d", cfg.NearestPlayerScanTicks())
 	}
 }
+
+func TestDedupBotReplyConfig(t *testing.T) {
+	var zero Config
+	if !DedupBotReplyOn(zero) {
+		t.Fatalf("expected DedupBotReplyOn(zero) to default to true")
+	}
+	f := false
+	zero.Behaviour.DedupBotReply = &f
+	if DedupBotReplyOn(zero) {
+		t.Fatalf("expected DedupBotReplyOn to return false when explicitly disabled")
+	}
+}

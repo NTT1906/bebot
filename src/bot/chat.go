@@ -10,6 +10,8 @@ import (
 	"time"
 	"unicode"
 
+	"bebot/src/config"
+
 	"github.com/go-gl/mathgl/mgl32"
 	"github.com/google/uuid"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
@@ -278,8 +280,38 @@ func (b *Bot) handleChatPacket(p *packet.Chat) {
 	if strings.TrimSpace(msg) == "" {
 		return
 	}
+	if b.isOwnEcho(sender, msg) {
+		return
+	}
 	fmt.Printf("[chat - %s] <%s> %s\n", time.Now().Format("2006-01-02 15:04:05"), cleanChatName(sender), msg)
 	b.commandFromChat(sender, msg)
+}
+
+func (b *Bot) isOwnEcho(sender, msg string) bool {
+	if !config.DedupBotReplyOn(b.cfg) {
+		return false
+	}
+	b.mu.Lock()
+	c := b.conn
+	name := b.botName
+	b.mu.Unlock()
+	if c != nil {
+		if dn := c.IdentityData().DisplayName; dn != "" {
+			name = dn
+		}
+	}
+	if name == "" {
+		name = "Bebot"
+	}
+	cleanSender := cleanChatName(sender)
+	if cleanSender != "" && strings.EqualFold(cleanSender, name) {
+		return true
+	}
+	trimmed := strings.TrimSpace(msg)
+	if cleanSender == "" && strings.HasPrefix(strings.ToLower(trimmed), "* "+strings.ToLower(name)+" ") {
+		return true
+	}
+	return false
 }
 
 // handleTextPacket routes incoming server Text packets (chat, whispers, translations, and raw lines).
@@ -288,6 +320,9 @@ func (b *Bot) handleTextPacket(p *packet.Text) {
 	case packet.TextTypeChat:
 		if from, msg, ok := parseWhisper(p.Message); ok {
 			b.handleWhisper(from, msg)
+			return
+		}
+		if b.isOwnEcho(p.SourceName, p.Message) {
 			return
 		}
 		fmt.Printf("[chat - %s] <%s> %s\n", time.Now().Format("2006-01-02 15:04:05"), cleanChatName(p.SourceName), p.Message)
