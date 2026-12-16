@@ -3,6 +3,12 @@ package bot
 import (
 	"reflect"
 	"testing"
+	"time"
+
+	"bebot/src/config"
+
+	"github.com/sandertv/gophertunnel/minecraft/protocol"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
 func TestParseArgs(t *testing.T) {
@@ -93,5 +99,103 @@ func TestIsBotTrigger(t *testing.T) {
 		if got := isBotTrigger(tt.input); got != tt.expected {
 			t.Errorf("isBotTrigger(%q) = %v, want %v", tt.input, got, tt.expected)
 		}
+	}
+}
+
+func TestHandleTextPacketSuperuser(t *testing.T) {
+	cases := []struct {
+		name string
+		pkt  *packet.Text
+	}{
+		{
+			name: "TextTypeChat",
+			pkt: &packet.Text{
+				TextType:   packet.TextTypeChat,
+				SourceName: "Arie1906",
+				Message:    "!b spin stop",
+			},
+		},
+		{
+			name: "TextTypeWhisper",
+			pkt: &packet.Text{
+				TextType:   packet.TextTypeWhisper,
+				SourceName: "Arie1906",
+				Message:    "bebot spin stop",
+			},
+		},
+		{
+			name: "TextTypeTranslation whisper",
+			pkt: &packet.Text{
+				TextType:   packet.TextTypeTranslation,
+				Message:    "%commands.message.display.incoming",
+				Parameters: []string{"Arie1906", "!b spin stop"},
+			},
+		},
+		{
+			name: "TextTypeTranslation chat",
+			pkt: &packet.Text{
+				TextType:   packet.TextTypeTranslation,
+				Message:    "chat.type.text",
+				Parameters: []string{"Arie1906", "bebot spin stop"},
+			},
+		},
+		{
+			name: "TextTypeRaw angle-bracket chat",
+			pkt: &packet.Text{
+				TextType: packet.TextTypeRaw,
+				Message:  "<Arie1906> !b spin stop",
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ch := make(chan string, 1)
+			b := &Bot{
+				cfg: config.Config{Superuser: "Arie1906"},
+				testReplyHook: func(msg string) {
+					select {
+					case ch <- msg:
+					default:
+					}
+				},
+			}
+			b.handleTextPacket(tc.pkt)
+			select {
+			case got := <-ch:
+				if got == "" {
+					t.Fatalf("expected non-empty reply")
+				}
+			case <-time.After(500 * time.Millisecond):
+				t.Fatalf("timed out waiting for superuser command reply")
+			}
+		})
+	}
+}
+
+func TestHandleChatPacketSuperuser(t *testing.T) {
+	ch := make(chan string, 1)
+	b := &Bot{
+		cfg: config.Config{Superuser: "Arie1906"},
+		testReplyHook: func(msg string) {
+			select {
+			case ch <- msg:
+			default:
+			}
+		},
+	}
+	b.handleChatPacket(&packet.Chat{
+		SignedChat: protocol.SignedChat{
+			AuthorName: "Arie1906",
+			ScanText:   "!b spin stop",
+		},
+	})
+	select {
+	case got := <-ch:
+		if got == "" {
+			t.Fatalf("expected non-empty reply")
+		}
+	case <-time.After(500 * time.Millisecond):
+		t.Fatalf("timed out waiting for superuser Managed Chat command reply")
 	}
 }

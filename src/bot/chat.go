@@ -18,10 +18,42 @@ import (
 
 func (b *Bot) say(s string) {
 	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.conn != nil {
-		_ = b.conn.WritePacket(&packet.Text{TextType: packet.TextTypeChat, Message: s, NeedsTranslation: false})
-		_ = b.conn.Flush()
+	c := b.conn
+	name := b.botName
+	b.mu.Unlock()
+	if c == nil {
+		log.Println("bebot: not connected; cannot send chat")
+		return
+	}
+	id := c.IdentityData()
+	if id.DisplayName != "" {
+		name = id.DisplayName
+	}
+	var err error
+	if id.XUID == "" {
+		err = c.WritePacket(&packet.Chat{
+			SignedChat: protocol.SignedChat{
+				MessageID:    uuid.NewString(),
+				ScanText:     s,
+				RedactedText: s,
+				AuthorName:   name,
+			},
+		})
+	} else {
+		err = c.WritePacket(&packet.Text{
+			TextType:         packet.TextTypeChat,
+			NeedsTranslation: false,
+			SourceName:       name,
+			Message:          s,
+			XUID:             id.XUID,
+		})
+	}
+	if err != nil {
+		log.Printf("bebot: say write error: %v\n", err)
+		return
+	}
+	if err := c.Flush(); err != nil {
+		log.Printf("bebot: say flush error: %v\n", err)
 	}
 }
 
@@ -211,6 +243,85 @@ func (b *Bot) handleWhisper(sender, message string) {
 		}()
 		b.command(message)
 	}()
+}
+
+// handleChatPacket routes incoming Bedrock 1.26.70+ Managed Chat packets.
+func (b *Bot) handleChatPacket(p *packet.Chat) {
+	sender := p.SignedChat.AuthorName
+	if strings.TrimSpace(sender) == "" {
+		sender = p.SignedChat.SenderID
+	}
+	msg := p.SignedChat.ScanText
+	if msg == "" {
+		msg = p.SignedChat.RedactedText
+	}
+	if strings.TrimSpace(msg) == "" {
+		return
+	}
+	fmt.Printf("[chat - %s] <%s> %s\n", time.Now().Format("2006-01-02 15:04:05"), cleanChatName(sender), msg)
+	b.commandFromChat(sender, msg)
+}
+
+// handleTextPacket routes incoming server Text packets (chat, whispers, translations, and raw lines).
+func (b *Bot) handleTextPacket(p *packet.Text) {
+	switch p.TextType {
+	case packet.TextTypeChat:
+		if from, msg, ok := parseWhisper(p.Message); ok {
+			b.handleWhisper(from, msg)
+			return
+		}
+		fmt.Printf("[chat - %s] <%s> %s\n", time.Now().Format("2006-01-02 15:04:05"), cleanChatName(p.SourceName), p.Message)
+		b.commandFromChat(p.SourceName, p.Message)
+	case packet.TextTypeWhisper:
+		if strings.TrimSpace(p.SourceName) == "" {
+			if from, msg, ok := parseWhisper(p.Message); ok {
+				b.handleWhisper(from, msg)
+				return
+			}
+		}
+		b.handleWhisper(p.SourceName, p.Message)
+	case packet.TextTypeRaw, packet.TextTypeSystem:
+		if from, msg, ok := parseWhisper(p.Message); ok {
+			b.handleWhisper(from, msg)
+			return
+		}
+		if from, msg, ok := parseAngleBracketChat(p.Message); ok {
+			fmt.Printf("[chat - %s] <%s> %s\n", time.Now().Format("2006-01-02 15:04:05"), from, msg)
+			b.commandFromChat(from, msg)
+		}
+	case packet.TextTypeTranslation, packet.TextTypeTip, packet.TextTypePopup:
+		if strings.Contains(p.Message, "commands.message.display.incoming") && len(p.Parameters) >= 2 {
+			b.handleWhisper(p.Parameters[0], p.Parameters[1])
+			return
+		}
+		if (strings.Contains(p.Message, "chat.type.text") || strings.Contains(p.Message, "chat.type.announcement")) && len(p.Parameters) >= 2 {
+			fmt.Printf("[chat - %s] <%s> %s\n", time.Now().Format("2006-01-02 15:04:05"), cleanChatName(p.Parameters[0]), p.Parameters[1])
+			b.commandFromChat(p.Parameters[0], p.Parameters[1])
+			return
+		}
+		if strings.Contains(p.Message, "tile.bed") {
+			log.Printf("bebot: bed message: %s params=%v\n", p.Message, p.Parameters)
+			if bedMsg := formatBedTranslation(p.Message); bedMsg != "" {
+				b.reply(bedMsg)
+			}
+		}
+	}
+}
+
+func parseAngleBracketChat(msg string) (sender, text string, ok bool) {
+	trimmed := strings.TrimSpace(msg)
+	if !strings.HasPrefix(trimmed, "<") {
+		return "", "", false
+	}
+	end := strings.Index(trimmed, ">")
+	if end <= 1 {
+		return "", "", false
+	}
+	sender = cleanChatName(trimmed[1:end])
+	if sender == "" {
+		return "", "", false
+	}
+	return sender, strings.TrimSpace(trimmed[end+1:]), true
 }
 
 func (b *Bot) runCommand(cmd string) {

@@ -550,25 +550,16 @@ func (b *Bot) readPackets(c *minecraft.Conn) error {
 		}
 		b.markPacketReceivedDesc(fmt.Sprintf("%T", pk))
 		switch p := pk.(type) {
-		case *packet.Text:
-			switch p.TextType {
-			case packet.TextTypeChat:
-				if from, msg, ok := parseWhisper(p.Message); ok {
-					b.handleWhisper(from, msg)
-					break
-				}
-				fmt.Printf("[chat - %s] <%s> %s\n", time.Now().Format("2006-01-02 15:04:05"), cleanChatName(p.SourceName), p.Message)
-				b.commandFromChat(p.SourceName, p.Message)
-			case packet.TextTypeWhisper:
-				b.handleWhisper(p.SourceName, p.Message)
-			case packet.TextTypeTranslation, packet.TextTypeTip, packet.TextTypeSystem, packet.TextTypePopup:
-				if strings.Contains(p.Message, "tile.bed") {
-					log.Printf("bebot: bed message: %s params=%v\n", p.Message, p.Parameters)
-					if bedMsg := formatBedTranslation(p.Message); bedMsg != "" {
-						b.reply(bedMsg)
-					}
-				}
+		case *packet.Chat:
+			if tracePackets {
+				log.Printf("bebot: Chat author=%q senderID=%q scan=%q redacted=%q\n", p.SignedChat.AuthorName, p.SignedChat.SenderID, p.SignedChat.ScanText, p.SignedChat.RedactedText)
 			}
+			b.handleChatPacket(p)
+		case *packet.Text:
+			if tracePackets {
+				log.Printf("bebot: Text type=%d src=%q msg=%q params=%v\n", p.TextType, p.SourceName, p.Message, p.Parameters)
+			}
+			b.handleTextPacket(p)
 		case *packet.Transfer:
 			return fmt.Errorf("server requested transfer to %s:%d; reconnecting to configured target", p.Address, p.Port)
 		case *packet.Disconnect:
