@@ -136,9 +136,9 @@ DiscoveryLoop:
 	}
 
 	clientData := login.ClientData{
-		DeviceOS: protocol.DeviceOrbis, DeviceModel: "playstation_5_emu", DeviceID: login.DeviceID(uuid.NewString()),
-		LanguageCode: "en_US", GameVersion: serverData.Version, CurrentInputMode: packet.InputModeGamePad,
-		DefaultInputMode: packet.InputModeGamePad, UIProfile: 0, MaxViewDistance: 16, MemoryTier: 3,
+		DeviceOS: protocol.DeviceWin32, DeviceModel: "Windows", DeviceID: login.DeviceIDFormatLowerHexString.Generate(),
+		LanguageCode: "en_US", GameVersion: serverData.Version, CurrentInputMode: packet.InputModeMouse,
+		DefaultInputMode: packet.InputModeMouse, UIProfile: 0, MaxViewDistance: 16, MemoryTier: 3,
 		PlatformType: 2, GraphicsMode: 1, TrustedSkin: true, CompatibleWithClientSideChunkGen: true,
 		SelfSignedID: botUUID.String(), ArmSize: "slim", SkinID: "Standard_Alex",
 		Nonce: serverData.Nonce,
