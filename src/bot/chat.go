@@ -295,10 +295,16 @@ func (b *Bot) handleTextPacket(p *packet.Text) {
 			}
 		}
 		b.handleWhisper(p.SourceName, p.Message)
-	case packet.TextTypeRaw, packet.TextTypeSystem:
+	case packet.TextTypeRaw, packet.TextTypeSystem, packet.TextTypeObject:
 		if strings.Contains(p.Message, "commands.op.message") {
 			b.mu.Lock()
 			b.offlineSayNoOp = false
+			b.mu.Unlock()
+			return
+		}
+		if strings.Contains(p.Message, "commands.deop.message") {
+			b.mu.Lock()
+			b.offlineSayNoOp = true
 			b.mu.Unlock()
 			return
 		}
