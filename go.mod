@@ -3,7 +3,7 @@ module bebot
 go 1.25.0
 
 require (
-	github.com/df-mc/go-nethernet v1.0.27-0.20261104184408-4c06b550759d
+	github.com/df-mc/go-nethernet v1.0.27
 	github.com/df-mc/go-xsapi/v2 v2.0.3
 	github.com/go-gl/mathgl v1.2.0
 	github.com/google/uuid v1.6.0
@@ -45,3 +45,5 @@ require (
 	golang.org/x/text v0.41.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 )
+
+replace github.com/df-mc/go-nethernet => ./ext/go-nethernet
