@@ -1,12 +1,29 @@
 package bot
 
 import (
+	"os"
 	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 )
+
+func testPalettePath(t *testing.T) string {
+	t.Helper()
+	for _, p := range []string{
+		"../../data/block_hashes.json",
+		"../../data/block_palette.nbt",
+		"data/block_hashes.json",
+		"data/block_palette.nbt",
+	} {
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	t.Skip("no palette file found in data/")
+	return ""
+}
 
 func TestBlockRegistryLookup(t *testing.T) {
 	reg := NewBlockRegistry()
@@ -17,7 +34,7 @@ func TestBlockRegistryLookup(t *testing.T) {
 				"custom_state": int32(1),
 			},
 		},
-	}, "../../data/block_palette.nbt")
+	}, testPalettePath(t))
 
 	// 1. Check air
 	name, ok := reg.ResolveName(0)
@@ -48,7 +65,7 @@ func TestBlockRegistryLookup(t *testing.T) {
 
 func TestBlockCmd(t *testing.T) {
 	reg := NewBlockRegistry()
-	reg.InitFromGameData(true, nil, "../../data/block_palette.nbt")
+	reg.InitFromGameData(true, nil, testPalettePath(t))
 
 	b := &Bot{
 		blockRegistry: reg,
@@ -87,12 +104,9 @@ func TestBlockRegistryMemoryImpact(t *testing.T) {
 	runtime.ReadMemStats(&m1)
 
 	reg := NewBlockRegistry()
-	loaded := reg.LoadPaletteFile("../../data/block_palette.nbt", true)
+	loaded := reg.LoadPaletteFile(testPalettePath(t), true)
 	if !loaded {
-		loaded = reg.LoadPaletteFile("data/block_palette.nbt", true)
-	}
-	if !loaded {
-		t.Skip("data/block_palette.nbt not found")
+		t.Fatal("failed to load palette file")
 	}
 
 	runtime.GC()
@@ -110,12 +124,13 @@ func TestBlockRegistryMemoryImpact(t *testing.T) {
 }
 
 func TestPaletteLoadAndUnload(t *testing.T) {
+	palettePath := testPalettePath(t)
 	reg := NewBlockRegistry()
-	reg.InitFromGameData(true, nil, "../../data/block_palette.nbt")
+	reg.InitFromGameData(true, nil, palettePath)
 
 	b := &Bot{
 		blockRegistry:    reg,
-		blockPalettePath: "../../data/block_palette.nbt",
+		blockPalettePath: palettePath,
 		serverUseHashes:  true,
 	}
 
