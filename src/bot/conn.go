@@ -52,7 +52,11 @@ func pingServer(ctx context.Context, address string) (netproto.ServerPong, strin
 }
 
 func (b *Bot) connectLocal(ctx context.Context) error {
-	logger := slog.New(slog.NewTextHandler(log.Writer(), &slog.HandlerOptions{Level: slog.LevelDebug}))
+	logLevel := slog.LevelWarn
+	if tracePackets {
+		logLevel = slog.LevelDebug
+	}
+	logger := slog.New(slog.NewTextHandler(log.Writer(), &slog.HandlerOptions{Level: logLevel}))
 	cfg := discovery.ListenConfig{
 		NetworkID: rand.Uint64(),
 		Log:       logger,
@@ -341,7 +345,11 @@ func (b *Bot) connect(ctx context.Context) error {
 		clientData.SelfSignedID = botUUID.String()
 	}
 
-	logger := slog.New(slog.NewTextHandler(log.Writer(), &slog.HandlerOptions{Level: slog.LevelDebug}))
+	logLevel := slog.LevelWarn
+	if tracePackets {
+		logLevel = slog.LevelDebug
+	}
+	logger := slog.New(slog.NewTextHandler(log.Writer(), &slog.HandlerOptions{Level: logLevel}))
 	d := minecraft.Dialer{
 		ErrorLog:                   logger,
 		TokenSource:                b.source,
