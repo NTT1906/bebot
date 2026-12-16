@@ -722,7 +722,23 @@ func TestFormatFeetDebugMap(t *testing.T) {
 
 func TestStartPathReportsAllMissingPrerequisites(t *testing.T) {
 	var replies []string
+	off := false
 	b := &Bot{
+		cfg: config.Config{
+			Behaviour: struct {
+				WalkSpeed              float32                  `json:"walk_speed" toml:"walk-speed"`
+				RenderDistance         int32                    `json:"render_distance" toml:"render-distance"`
+				ReconnectBaseDelayMs   int                      `json:"reconnect_base_delay_ms" toml:"reconnect-base-delay-ms"`
+				ServerStallThresholdMs int                      `json:"server_stall_threshold_ms" toml:"server-stall-threshold-ms"`
+				NearestPlayerScanTicks int                      `json:"nearest_player_scan_ticks" toml:"nearest-player-scan-ticks"`
+				DedupBotReply          *bool                    `json:"dedup_bot_reply,omitempty" toml:"dedup-bot-reply,omitempty"`
+				PaletteLoad            *bool                    `json:"palette_load,omitempty" toml:"palette-load,omitempty"`
+				ChunkLoad              *bool                    `json:"chunk_load,omitempty" toml:"chunk-load,omitempty"`
+				Pathfinding            config.PathfindingConfig `json:"pathfinding" toml:"pathfinding"`
+			}{
+				Pathfinding: config.PathfindingConfig{AutoLoad: &off},
+			},
+		},
 		pos:             mgl32.Vec3{0, 64, 0},
 		blockRegistry:   NewBlockRegistry(),
 		chunkCache:      NewChunkCache(),
@@ -752,9 +768,25 @@ func TestStartPathReportsAllMissingPrerequisites(t *testing.T) {
 
 func TestStartPathReportsOnlyMissingPalette(t *testing.T) {
 	var replies []string
+	off := false
 	cache := NewChunkCache()
 	cache.Enable(protocol.SubChunkPos{0, 4, 0})
 	b := &Bot{
+		cfg: config.Config{
+			Behaviour: struct {
+				WalkSpeed              float32                  `json:"walk_speed" toml:"walk-speed"`
+				RenderDistance         int32                    `json:"render_distance" toml:"render-distance"`
+				ReconnectBaseDelayMs   int                      `json:"reconnect_base_delay_ms" toml:"reconnect-base-delay-ms"`
+				ServerStallThresholdMs int                      `json:"server_stall_threshold_ms" toml:"server-stall-threshold-ms"`
+				NearestPlayerScanTicks int                      `json:"nearest_player_scan_ticks" toml:"nearest-player-scan-ticks"`
+				DedupBotReply          *bool                    `json:"dedup_bot_reply,omitempty" toml:"dedup-bot-reply,omitempty"`
+				PaletteLoad            *bool                    `json:"palette_load,omitempty" toml:"palette-load,omitempty"`
+				ChunkLoad              *bool                    `json:"chunk_load,omitempty" toml:"chunk-load,omitempty"`
+				Pathfinding            config.PathfindingConfig `json:"pathfinding" toml:"pathfinding"`
+			}{
+				Pathfinding: config.PathfindingConfig{AutoLoad: &off},
+			},
+		},
 		pos:             mgl32.Vec3{0, 64, 0},
 		blockRegistry:   NewBlockRegistry(),
 		chunkCache:      cache,
@@ -980,5 +1012,31 @@ func TestGapJumpHungerCheck(t *testing.T) {
 	b.gameMode = 1 // Creative ignores hunger
 	if opts := b.pathSearchOptions(); !opts.AllowGapJumps {
 		t.Fatalf("expected AllowGapJumps=true in Creative mode regardless of hunger")
+	}
+}
+
+func TestOnSegmentCompleteWaitsForMissingSubChunks(t *testing.T) {
+	b := newTestPathBot()
+	b.chunkCache = NewChunkCache()
+	b.chunkCache.Enable(protocol.SubChunkPos{15, 4, -14})
+	b.pathPlanner = pathfind.NewPlanner()
+	b.pathActive = true
+	b.testAllowChunkWait = true
+	b.mode = modeMoving
+	b.pos = mgl32.Vec3{244.5, 77.0, -212.5}
+	b.pathNodes = []protocol.BlockPos{{244, 77, -213}}
+	b.pathIndex = 1
+	b.pathTargetPos = protocol.BlockPos{250, 77, -213}
+
+	// Missing sub-chunks exist: should pause and wait instead of aborting pathActive.
+	_, msg := b.pathFollowTick(nil)
+	if msg != "" {
+		t.Fatalf("expected no failure message while waiting for sub-chunks, got %q", msg)
+	}
+	if !b.pathActive {
+		t.Fatalf("expected pathActive to remain true while waiting for missing sub-chunks")
+	}
+	if b.pathChunkWaitTicks != 1 {
+		t.Fatalf("expected pathChunkWaitTicks=1, got %d", b.pathChunkWaitTicks)
 	}
 }

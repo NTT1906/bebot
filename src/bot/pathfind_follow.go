@@ -77,11 +77,29 @@ func (b *Bot) ensurePathfindingData(autoLoad bool) bool {
 			b.requestSubChunks(subPos, offsets)
 		}
 		b.reply("[Bebot] Loading terrain chunks around bot...")
-		deadline := time.Now().Add(2 * time.Second)
-		for time.Now().Before(deadline) {
-			time.Sleep(50 * time.Millisecond)
-			if b.chunkCache.HasSubChunk(subPos) {
-				break
+		b.mu.Lock()
+		connected := b.conn != nil
+		b.mu.Unlock()
+		if connected {
+			deadline := time.Now().Add(2 * time.Second)
+			for time.Now().Before(deadline) {
+				if len(b.chunkCache.MissingOffsets()) == 0 {
+					break
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+		}
+	} else if len(b.chunkCache.MissingOffsets()) > 0 {
+		b.mu.Lock()
+		connected := b.conn != nil
+		b.mu.Unlock()
+		if connected {
+			deadline := time.Now().Add(1500 * time.Millisecond)
+			for time.Now().Before(deadline) {
+				if len(b.chunkCache.MissingOffsets()) == 0 {
+					break
+				}
+				time.Sleep(50 * time.Millisecond)
 			}
 		}
 	}
@@ -149,6 +167,7 @@ func (b *Bot) startPath(target protocol.BlockPos, playerName string) {
 	b.pathStuckTicks = 0
 	b.pathNodeTicks = 0
 	b.pathReplanCount = 0
+	b.pathChunkWaitTicks = 0
 	tDx := float64(target.X()) + 0.5 - float64(b.pos.X())
 	tDy := float64(target.Y()) + 0.5 - float64(b.pos.Y())
 	tDz := float64(target.Z()) + 0.5 - float64(b.pos.Z())
@@ -202,6 +221,7 @@ func (b *Bot) stopPath() bool {
 	b.pathStuckTicks = 0
 	b.pathNodeTicks = 0
 	b.pathReplanCount = 0
+	b.pathChunkWaitTicks = 0
 	b.pathGapJumpSprint = false
 	if b.mode == modeMoving && wasActive {
 		b.mode = modeIdle
@@ -534,6 +554,7 @@ func (b *Bot) onSegmentCompleteLocked() (jump bool, replyMsg string) {
 		b.pathStuckTicks = 0
 		b.pathNodeTicks = 0
 		b.pathReplanCount = 0
+		b.pathChunkWaitTicks = 0
 		nextWP := nextRes.Nodes[1]
 		eyeOff := botEyeOffset(b.pos)
 		tDx := float64(target.X()) + 0.5 - float64(b.pos.X())
@@ -550,6 +571,21 @@ func (b *Bot) onSegmentCompleteLocked() (jump bool, replyMsg string) {
 		distToFinal := math.Sqrt(dx*dx + dy*dy + dz*dz)
 		return false, fmt.Sprintf("[Bebot] Continuing towards <%d, %d, %d> (next segment: %d nodes, %.1fm remaining)...",
 			target.X(), target.Y(), target.Z(), len(nextRes.Nodes), distToFinal)
+	}
+
+	// Check if sub-chunks in the shifted window are still streaming in from the server.
+	if b.chunkCache != nil && b.chunkCache.IsEnabled() && (b.conn != nil || b.testAllowChunkWait) {
+		if missing := b.chunkCache.MissingOffsets(); len(missing) > 0 && b.pathChunkWaitTicks < 40 {
+			waitTicks := b.pathChunkWaitTicks
+			b.pathChunkWaitTicks++
+			b.moving = false
+			center := b.chunkCache.Center()
+			b.mu.Unlock()
+			if waitTicks == 0 {
+				b.requestSubChunks(center, missing)
+			}
+			return false, ""
+		}
 	}
 
 	// No further progress could be made

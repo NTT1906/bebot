@@ -259,8 +259,10 @@ type Bot struct {
 	pathTargetName    string
 	pathStuckTicks    int
 	pathNodeTicks     int
-	pathReplanCount   int
-	pathTargetMinDist float64
+	pathReplanCount    int
+	pathChunkWaitTicks int
+	testAllowChunkWait bool
+	pathTargetMinDist  float64
 	pathLastPos       mgl32.Vec3
 	pathPlanner       *pathfind.Planner
 	pathOptions       *pathfind.SearchOptions

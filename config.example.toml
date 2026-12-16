@@ -24,7 +24,7 @@ palette-load = true
 chunk-load = false
 
 [behaviour.pathfinding]
-auto-load = false
+auto-load = true
 max-nodes = 5000
 timeout-ms = 50
 allow-diagonals = false

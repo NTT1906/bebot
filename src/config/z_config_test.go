@@ -377,8 +377,8 @@ func TestFeatureToggleDefaults(t *testing.T) {
 	if ChunkLoadOn(cfg) {
 		t.Error("chunk_load should default to false")
 	}
-	if PathfindingAutoLoadOn(cfg) {
-		t.Error("pathfinding.auto_load should default to false")
+	if !PathfindingAutoLoadOn(cfg) {
+		t.Error("pathfinding.auto_load should default to true")
 	}
 	if PathfindingAllowDiagonalsOn(cfg) {
 		t.Error("pathfinding.allow_diagonals should default to false")

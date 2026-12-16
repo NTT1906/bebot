@@ -117,8 +117,8 @@ func (w PathfindingWeights) Sanitized() PathfindingWeights {
 }
 
 // PathfindingConfig configures 3D path planning and its data auto-loading.
-// AutoLoad is nil by default (false): goto prompts the user to load the
-// palette and chunks instead of silently enabling them.
+// AutoLoad is nil by default (true): goto loads missing palette and chunk data
+// automatically unless explicitly disabled.
 type PathfindingConfig struct {
 	AutoLoad       *bool              `json:"auto_load,omitempty" toml:"auto-load,omitempty"`
 	MaxNodes       int                `json:"max_nodes,omitempty" toml:"max-nodes,omitempty"`
@@ -235,11 +235,11 @@ func ChunkLoadOn(cfg Config) bool {
 }
 
 // PathfindingAutoLoadOn reports whether goto may enable missing palette/chunk
-// data automatically. Defaults to false so the user is prompted instead.
+// data automatically. Defaults to true.
 func PathfindingAutoLoadOn(cfg Config) bool {
 	auto := cfg.Behaviour.Pathfinding.AutoLoad
 	if auto == nil {
-		return false
+		return true
 	}
 	return *auto
 }

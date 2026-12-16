@@ -19,7 +19,7 @@
     "palette_load": true,
     "chunk_load": false,
     "pathfinding": {
-      "auto_load": false,
+      "auto_load": true,
       "max_nodes": 5000,
       "timeout_ms": 50,
       "allow_diagonals": false,
