@@ -128,6 +128,7 @@ type Bot struct {
 	spawnPos                     protocol.BlockPos
 	isSleeping                   bool
 	entityID                     uint64
+	entityUniqueID               int64
 	gameMode                     int32
 	serverAuthoritativeInventory bool
 	itemRequestID                int32

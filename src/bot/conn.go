@@ -234,6 +234,9 @@ DiscoveryLoop:
 	b.mineStuckTicks = 0
 	b.stopDropLoop()
 	game := c.GameData()
+	b.entityUniqueID = game.EntityUniqueID
+	b.offlineSayNoOp = game.PlayerPermissions < 2
+	b.offlineMeNoOp = false
 	b.serverAuthoritativeInventory = game.ServerAuthoritativeInventory
 	b.worldTime = game.Time
 	b.startGameTime = game.Time
@@ -461,6 +464,9 @@ func (b *Bot) connect(ctx context.Context) error {
 	b.mineStuckTicks = 0
 	b.stopDropLoop()
 	game := c.GameData()
+	b.entityUniqueID = game.EntityUniqueID
+	b.offlineSayNoOp = game.PlayerPermissions < 2
+	b.offlineMeNoOp = false
 	b.serverAuthoritativeInventory = game.ServerAuthoritativeInventory
 	b.worldTime = game.Time
 	b.startGameTime = game.Time
@@ -839,6 +845,16 @@ func (b *Bot) readPackets(c *minecraft.Conn) error {
 			log.Printf("bebot: health update=%d\n", p.Health)
 			b.mu.Lock()
 			b.lastHealth = p.Health
+			b.mu.Unlock()
+		case *packet.UpdateAbilities:
+			b.mu.Lock()
+			if b.entityUniqueID != 0 && p.AbilityData.EntityUniqueID == b.entityUniqueID {
+				isOp := p.AbilityData.PlayerPermissions >= 2 || p.AbilityData.CommandPermissions >= 1
+				b.offlineSayNoOp = !isOp
+				if isOp {
+					b.offlineMeNoOp = false
+				}
+			}
 			b.mu.Unlock()
 		case *packet.UpdateAttributes:
 			if p.EntityRuntimeID == b.entityID {
