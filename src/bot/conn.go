@@ -610,9 +610,6 @@ func (b *Bot) readPackets(c *minecraft.Conn) error {
 				}
 			}
 		case *packet.BlockActorData:
-			if tracePackets {
-				log.Printf("bebot: BlockActorData pos=%v id=%v\n", p.Position, p.NBTData["id"])
-			}
 			b.mu.Lock()
 			if b.containerTileEntities == nil {
 				b.containerTileEntities = make(map[protocol.BlockPos]map[string]any)
