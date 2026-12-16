@@ -43,7 +43,7 @@ func (b *Bot) say(s string) {
 		}
 		cmdLine := "/say " + s
 		if noOp {
-			cmdLine = "/me " + s
+			cmdLine = "/me | " + s
 		}
 		b.mu.Lock()
 		b.pendingSayText = s
