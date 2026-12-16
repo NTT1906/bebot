@@ -34,7 +34,7 @@ func (b *Bot) configCmd(args []string) {
 			b.reply(fmt.Sprintf("[Config] %v", err))
 			return
 		}
-		b.reply(fmt.Sprintf("[Config] %s = %s", key, formatConfigValue(fv)))
+		b.reply(fmt.Sprintf("[Config] %s = %s", key, formatConfigValue(key, fv, cfg)))
 		return
 	}
 
@@ -64,12 +64,12 @@ func (b *Bot) configCmd(args []string) {
 	savedNote := ""
 	if cfgPath != "" {
 		if err := config.SaveConfig(cfgPath, cfgCopy); err != nil {
-			b.reply(fmt.Sprintf("[Config] %s = %s (warning: failed to save %s: %v)", key, formatConfigValue(fv), cfgPath, err))
+			b.reply(fmt.Sprintf("[Config] %s = %s (warning: failed to save %s: %v)", key, formatConfigValue(key, fv, cfgCopy), cfgPath, err))
 			return
 		}
 		savedNote = " (saved)"
 	}
-	b.reply(fmt.Sprintf("[Config] %s = %s%s", key, formatConfigValue(fv), savedNote))
+	b.reply(fmt.Sprintf("[Config] %s = %s%s", key, formatConfigValue(key, fv, cfgCopy), savedNote))
 }
 
 func configFieldNames(sf reflect.StructField) (jsonName, tomlName string) {
@@ -154,9 +154,40 @@ func setConfigField(fv reflect.Value, raw string) error {
 	return nil
 }
 
-func formatConfigValue(fv reflect.Value) string {
+func defaultBoolValue(key string, cfg config.Config) (bool, bool) {
+	norm := strings.ToLower(strings.ReplaceAll(key, "-", "_"))
+	switch norm {
+	case "commands_via_chat":
+		return false, true
+	case "free_mem_after_join":
+		return config.FreeMemAfterJoinOn(cfg), true
+	case "log_to_file":
+		return config.LogToFileOn(cfg), true
+	case "skin.override_appearance":
+		return config.OverrideAppearanceOn(cfg.Skin), true
+	case "behaviour.dedup_bot_reply":
+		return config.DedupBotReplyOn(cfg), true
+	case "behaviour.palette_load":
+		return config.PaletteLoadOn(cfg), true
+	case "behaviour.chunk_load":
+		return config.ChunkLoadOn(cfg), true
+	case "behaviour.pathfinding.auto_load":
+		return config.PathfindingAutoLoadOn(cfg), true
+	case "behaviour.pathfinding.allow_diagonals":
+		return config.PathfindingAllowDiagonalsOn(cfg), true
+	case "behaviour.pathfinding.allow_drops":
+		return config.PathfindingAllowDropsOn(cfg), true
+	default:
+		return false, false
+	}
+}
+
+func formatConfigValue(key string, fv reflect.Value, cfg config.Config) string {
 	if fv.Kind() == reflect.Pointer {
 		if fv.IsNil() {
+			if def, ok := defaultBoolValue(key, cfg); ok {
+				return fmt.Sprintf("<default: %v>", def)
+			}
 			return "<default>"
 		}
 		fv = fv.Elem()
@@ -172,6 +203,13 @@ func formatConfigValue(fv reflect.Value) string {
 }
 
 func collectConfigKeys(v reflect.Value, prefix string, out *[]string) {
+	if cfg, ok := v.Interface().(config.Config); ok {
+		collectConfigKeysWithRoot(v, prefix, cfg, out)
+		return
+	}
+}
+
+func collectConfigKeysWithRoot(v reflect.Value, prefix string, cfg config.Config, out *[]string) {
 	if v.Kind() == reflect.Pointer {
 		if v.IsNil() {
 			return
@@ -194,9 +232,9 @@ func collectConfigKeys(v reflect.Value, prefix string, out *[]string) {
 		}
 		fv := v.Field(i)
 		if fv.Kind() == reflect.Struct {
-			collectConfigKeys(fv, fullKey, out)
+			collectConfigKeysWithRoot(fv, fullKey, cfg, out)
 			continue
 		}
-		*out = append(*out, fmt.Sprintf("%s = %s", fullKey, formatConfigValue(fv)))
+		*out = append(*out, fmt.Sprintf("%s = %s", fullKey, formatConfigValue(fullKey, fv, cfg)))
 	}
 }

@@ -58,4 +58,10 @@ func TestConfigCmdGetSetAndPersist(t *testing.T) {
 	if !strings.Contains(replies[len(replies)-1], "mining.timeout_sec = 20") {
 		t.Fatalf("expected cfg list to include mining.timeout_sec, got %q", replies[len(replies)-1])
 	}
+	if !strings.Contains(replies[len(replies)-1], "behaviour.dedup_bot_reply = <default: true>") {
+		t.Fatalf("expected <default: true> for unset dedup_bot_reply, got %q", replies[len(replies)-1])
+	}
+	if !strings.Contains(replies[len(replies)-1], "behaviour.chunk_load = <default: false>") {
+		t.Fatalf("expected <default: false> for unset chunk_load, got %q", replies[len(replies)-1])
+	}
 }
