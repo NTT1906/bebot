@@ -35,6 +35,9 @@ func isFlagPassed(name string) bool {
 }
 
 func main() {
+	log.SetFlags(log.Ltime)
+	log.SetOutput(logger.NewFormatWriter(os.Stderr))
+
 	configPath := flag.String("config", "config.json", "bot configuration file")
 	tokenCacheFlag := flag.String("token-cache", "data/token_cache.json", "path to Microsoft OAuth token cache")
 	authCacheFlag := flag.String("auth-cache", "", "alias for -token-cache")
@@ -78,9 +81,7 @@ func main() {
 	if enableFileLog {
 		fileLogger := logger.NewDailyLogger("logs")
 		defer fileLogger.Close()
-		log.SetOutput(io.MultiWriter(os.Stderr, fileLogger))
-	} else {
-		log.SetOutput(os.Stderr)
+		log.SetOutput(logger.NewFormatWriter(io.MultiWriter(os.Stderr, fileLogger)))
 	}
 
 	if *pprofFlag != "" {

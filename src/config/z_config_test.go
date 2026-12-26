@@ -611,3 +611,17 @@ func TestDebugDumpPacketSubChunkRequestAndSilentLogsConfig(t *testing.T) {
 		t.Fatalf("expected PathfindingSilentLogsOn to return true when enabled")
 	}
 }
+
+func TestDebugDumpPacketLocationAndBlockEventConfig(t *testing.T) {
+	var zero Config
+	if DebugDumpPacketPlayerLocationOn(zero) || DebugDumpPacketLocatorBarOn(zero) || DebugDumpPacketBlockEventOn(zero) {
+		t.Fatalf("expected player_location, locator_bar, and block_event debug dumps to default to false")
+	}
+	on := true
+	zero.Debug.Dump.Packet.PlayerLocation = &on
+	zero.Debug.Dump.Packet.LocatorBar = &on
+	zero.Debug.Dump.Packet.BlockEvent = &on
+	if !DebugDumpPacketPlayerLocationOn(zero) || !DebugDumpPacketLocatorBarOn(zero) || !DebugDumpPacketBlockEventOn(zero) {
+		t.Fatalf("expected player_location, locator_bar, and block_event debug dumps to return true when enabled")
+	}
+}

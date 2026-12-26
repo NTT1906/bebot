@@ -41,17 +41,22 @@ func vec3ToBlockPos(v mgl32.Vec3) protocol.BlockPos {
 }
 
 // isPassThroughBlock returns true for non-solid decorative or pass-through blocks
-// (such as flowers, torches, rails, tallgrass, etc.) that do not impede player movement.
+// (such as flowers, pink petals, torches, rails, tallgrass, etc.) that do not impede player movement.
 func isPassThroughBlock(name string) bool {
-	if strings.Contains(name, "grass_block") {
+	if strings.Contains(name, "grass_block") || strings.Contains(name, "flower_pot") {
 		return false
 	}
 	passThroughKeywords := []string{
 		"air", "torch", "flower", "tulip", "daisy", "rose", "dandelion", "orchid",
-		"allium", "bluet", "poppy", "sunflower", "lilac", "peony", "grass", "fern",
-		"sapling", "mushroom", "rail", "redstone_wire", "lever", "button",
-		"tripwire", "pressure_plate", "wheat", "carrots", "potatoes",
-		"beetroots", "sugar_cane", "kelp", "seagrass",
+		"allium", "bluet", "poppy", "sunflower", "lilac", "peony", "cornflower",
+		"lily_of_the_valley", "pink_petals", "wildflowers", "leaf_litter",
+		"pitcher_plant", "torchflower", "eyeblossom", "double_plant",
+		"grass", "fern", "deadbush", "dead_bush", "short_dry_grass", "tall_dry_grass",
+		"firefly_bush", "sapling", "mushroom", "rail", "redstone_wire", "lever",
+		"button", "tripwire", "pressure_plate", "wheat", "carrots", "potatoes",
+		"beetroots", "sugar_cane", "kelp", "seagrass", "carpet", "snow_layer",
+		"glow_lichen", "hanging_roots", "nether_sprouts", "warped_roots",
+		"crimson_roots", "pumpkin_stem", "melon_stem", "banner", "_sign",
 	}
 	for _, kw := range passThroughKeywords {
 		if strings.Contains(name, kw) {
@@ -62,6 +67,15 @@ func isPassThroughBlock(name string) bool {
 }
 
 // isClimbableBlock returns true for blocks that can be climbed vertically (ladders, vines, scaffolding).
+func isWoodenDoorOrGate(name string) bool {
+	if strings.Contains(name, "iron_door") {
+		return false
+	}
+	return strings.HasSuffix(name, "_door") ||
+		strings.Contains(name, "wooden_door") ||
+		strings.Contains(name, "fence_gate")
+}
+
 func isClimbableBlock(name string) bool {
 	return strings.Contains(name, "ladder") ||
 		strings.Contains(name, "scaffolding") ||
@@ -178,6 +192,9 @@ func (b *Bot) getBlockTypeLocked(pos protocol.BlockPos) pathfind.BlockType {
 			}
 			if isClimbableBlock(lower) {
 				return pathfind.BlockClimbable
+			}
+			if isWoodenDoorOrGate(lower) {
+				return pathfind.BlockGate
 			}
 			if isPassThroughBlock(lower) {
 				return pathfind.BlockAir

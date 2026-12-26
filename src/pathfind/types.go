@@ -22,6 +22,8 @@ const (
 	BlockHazard
 	// BlockClimbable indicates climbable blocks (ladders, vines, scaffolding).
 	BlockClimbable
+	// BlockGate indicates wooden doors or fence gates that can be opened by hand.
+	BlockGate
 )
 
 // WorldView provides read-only voxel querying for pathfinding algorithms.
@@ -40,6 +42,8 @@ const (
 	MoveClimbUp
 	MoveClimbDown
 	MoveGapJump
+	MoveScaffoldBridge
+	MovePillarUp
 )
 
 // String returns human-readable name of the move type.
@@ -59,6 +63,10 @@ func (m MoveType) String() string {
 		return "ClimbDown"
 	case MoveGapJump:
 		return "GapJump"
+	case MoveScaffoldBridge:
+		return "ScaffoldBridge"
+	case MovePillarUp:
+		return "PillarUp"
 	default:
 		return "Unknown"
 	}
@@ -160,6 +168,8 @@ type SearchOptions struct {
 	AllowDrops     bool          // Allow -1..-3 Y drops off ledges (default true)
 	AllowGapJumps  bool          // Allow 1-block gap jumps when no walk path exists (default true)
 	AllowSprintGap bool          // Allow 2-block sprint gap jumps when hunger > 6 (default true)
+	AllowDoors     bool          // Allow passing through wooden doors and fence gates (default false)
+	AllowScaffold  bool          // Allow bridging gaps and pillaring up with blocks (default false)
 	Weights        Weights       // Movement costs; zero values use defaults
 }
 

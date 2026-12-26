@@ -51,12 +51,24 @@ func pingServer(ctx context.Context, address string) (netproto.ServerPong, strin
 	return netproto.ServerPong{}, "", "", fmt.Errorf("ping %s via nethernet failed: %v", address, lastErr)
 }
 
-func (b *Bot) connectLocal(ctx context.Context) error {
+func newDialerLogger() *slog.Logger {
 	logLevel := slog.LevelWarn
 	if tracePackets {
 		logLevel = slog.LevelDebug
 	}
-	logger := slog.New(slog.NewTextHandler(log.Writer(), &slog.HandlerOptions{Level: logLevel}))
+	return slog.New(slog.NewTextHandler(log.Writer(), &slog.HandlerOptions{
+		Level: logLevel,
+		ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+			if a.Key == slog.TimeKey && a.Value.Kind() == slog.KindTime {
+				a.Value = slog.StringValue(a.Value.Time().Format("15:04:05"))
+			}
+			return a
+		},
+	}))
+}
+
+func (b *Bot) connectLocal(ctx context.Context) error {
+	logger := newDialerLogger()
 	cfg := discovery.ListenConfig{
 		NetworkID: rand.Uint64(),
 		Log:       logger,
@@ -190,6 +202,7 @@ DiscoveryLoop:
 		return fmt.Errorf("spawn: %s", ExplainError(err))
 	}
 	log.Println("bebot: stage - world spawn ok")
+	b.fireTriggers("join")
 
 	renderDist := b.cfg.RenderDistance()
 	_ = c.WritePacket(&packet.RequestChunkRadius{ChunkRadius: renderDist, MaxChunkRadius: uint8(renderDist)})
@@ -348,11 +361,7 @@ func (b *Bot) connect(ctx context.Context) error {
 		clientData.SelfSignedID = botUUID.String()
 	}
 
-	logLevel := slog.LevelWarn
-	if tracePackets {
-		logLevel = slog.LevelDebug
-	}
-	logger := slog.New(slog.NewTextHandler(log.Writer(), &slog.HandlerOptions{Level: logLevel}))
+	logger := newDialerLogger()
 	d := minecraft.Dialer{
 		ErrorLog:                   logger,
 		TokenSource:                b.source,
@@ -413,6 +422,7 @@ func (b *Bot) connect(ctx context.Context) error {
 		return fmt.Errorf("spawn: %s", ExplainError(err))
 	}
 	log.Println("bebot: stage - world spawn ok")
+	b.fireTriggers("join")
 
 	renderDist := b.cfg.RenderDistance()
 	_ = c.WritePacket(&packet.RequestChunkRadius{ChunkRadius: renderDist, MaxChunkRadius: uint8(renderDist)})
@@ -563,6 +573,7 @@ func (b *Bot) readPackets(c *minecraft.Conn) error {
 		case *packet.SubChunk:
 			if b.chunkCache != nil {
 				b.chunkCache.OnSubChunk(p)
+				b.onChunkDataUpdated()
 			}
 		case *packet.UpdateBlock:
 			b.handleUpdateBlock(p.Position, p.NewBlockRuntimeID)
@@ -598,7 +609,12 @@ func (b *Bot) readPackets(c *minecraft.Conn) error {
 			b.mu.Unlock()
 		case *packet.BlockEvent:
 			if tracePackets {
-				log.Printf("bebot: BlockEvent pos=%v type=%d data=%d\n", p.Position, p.EventType, p.EventData)
+				b.mu.Lock()
+				logBlockEvent := config.DebugDumpPacketBlockEventOn(b.cfg)
+				b.mu.Unlock()
+				if logBlockEvent {
+					log.Printf("bebot: BlockEvent pos=%v type=%d data=%d\n", p.Position, p.EventType, p.EventData)
+				}
 			}
 		case *packet.CommandOutput:
 			msgs := make([]string, 0, len(p.OutputMessages))
@@ -753,7 +769,7 @@ func (b *Bot) readPackets(c *minecraft.Conn) error {
 					v.position = p.Position
 					v.hasLocation = true
 					b.players[matchedName] = v
-					if tracePackets {
+					if tracePackets && config.DebugDumpPacketPlayerLocationOn(b.cfg) {
 						log.Printf("bebot: PlayerLocation updated %s -> pos=(%.1f, %.1f, %.1f)\n",
 							matchedName, p.Position.X(), p.Position.Y(), p.Position.Z())
 					}
@@ -820,12 +836,12 @@ func (b *Bot) readPackets(c *minecraft.Conn) error {
 					v.position = posInfo.Position
 					v.hasLocation = true
 					b.players[matchedName] = v
-					if tracePackets {
+					if tracePackets && config.DebugDumpPacketLocatorBarOn(b.cfg) {
 						log.Printf("bebot: LocatorBar updated %s -> pos=(%.1f, %.1f, %.1f) action=%d group=%s\n",
 							matchedName, posInfo.Position.X(), posInfo.Position.Y(), posInfo.Position.Z(), wpEntry.Action, wpEntry.GroupHandle)
 					}
 				} else {
-					if tracePackets {
+					if tracePackets && config.DebugDumpPacketLocatorBarOn(b.cfg) {
 						log.Printf("bebot: LocatorBar received action=%d group=%s uniqueID=%d pos=(%.1f, %.1f, %.1f) (no matched player)\n",
 							wpEntry.Action, wpEntry.GroupHandle, targetUniqueID, posInfo.Position.X(), posInfo.Position.Y(), posInfo.Position.Z())
 					}
@@ -844,7 +860,16 @@ func (b *Bot) readPackets(c *minecraft.Conn) error {
 			b.mu.Lock()
 			b.lastHealth = p.Health
 			b.healthKnown = true
+			b.isDead = p.Health <= 0
+			if p.Health > 0 {
+				b.deathSavedForRespawn = false
+			}
 			b.mu.Unlock()
+			if p.Health <= 0 {
+				b.saveDeathWaypoint()
+			} else if p.Health <= 6 {
+				b.fireTriggers("lowhealth")
+			}
 		case *packet.UpdateAbilities:
 			b.mu.Lock()
 			if b.entityUniqueID != 0 && p.AbilityData.EntityUniqueID == b.entityUniqueID {
@@ -857,21 +882,41 @@ func (b *Bot) readPackets(c *minecraft.Conn) error {
 			b.mu.Unlock()
 		case *packet.UpdateAttributes:
 			if p.EntityRuntimeID == b.entityID {
+				needEat := false
+				died := false
 				b.mu.Lock()
 				for _, attr := range p.Attributes {
 					switch attr.Name {
 					case "minecraft:player.hunger":
 						b.hunger = attr.Value
 						b.hungerKnown = true
+						if attr.Value < 18.0 && config.RuleAutoEatOn(b.cfg) {
+							needEat = true
+						}
 					case "minecraft:health":
 						b.lastHealth = int32(attr.Value)
 						b.healthKnown = true
+						if attr.Value <= 0 {
+							b.isDead = true
+							died = true
+						} else {
+							b.isDead = false
+							b.deathSavedForRespawn = false
+						}
 					case "minecraft:movement":
 						b.serverSpeed = attr.Value
 						b.serverSpeedKnown = true
 					}
 				}
 				b.mu.Unlock()
+				if died {
+					b.saveDeathWaypoint()
+				} else if b.lastHealth > 0 && b.lastHealth <= 6 {
+					b.fireTriggers("lowhealth")
+				}
+				if needEat {
+					go b.checkAutoEat()
+				}
 			}
 		case *packet.MobEffect:
 			if p.EntityRuntimeID == b.entityID {
@@ -1156,8 +1201,32 @@ func (b *Bot) readPackets(c *minecraft.Conn) error {
 				if int(b.hotbarSlot) < len(b.inventory) {
 					b.heldItem = b.inventory[b.hotbarSlot]
 				}
+				wantEquip := config.RuleAutoTotemOn(b.cfg) || config.RuleAutoArmorOn(b.cfg)
 				b.mu.Unlock()
 				b.sendHeldItem(c)
+				if wantEquip {
+					go b.checkAutoTotemAndArmor()
+				}
+			} else if p.WindowID == protocol.WindowIDOffHand {
+				b.mu.Lock()
+				if len(p.Content) > 0 {
+					b.offhand = p.Content[0]
+				}
+				wantEquip := config.RuleAutoTotemOn(b.cfg)
+				b.mu.Unlock()
+				if wantEquip {
+					go b.checkAutoTotemAndArmor()
+				}
+			} else if p.WindowID == protocol.WindowIDArmour {
+				b.mu.Lock()
+				for i := 0; i < 4 && i < len(p.Content); i++ {
+					b.armor[i] = p.Content[i]
+				}
+				wantEquip := config.RuleAutoArmorOn(b.cfg)
+				b.mu.Unlock()
+				if wantEquip {
+					go b.checkAutoTotemAndArmor()
+				}
 			} else if p.WindowID < 119 {
 				b.mu.Lock()
 				if b.containerActive || b.containerOpening {
@@ -1200,9 +1269,37 @@ func (b *Bot) readPackets(c *minecraft.Conn) error {
 				if isHotbar {
 					b.heldItem = p.NewItem
 				}
+				wantEquip := config.RuleAutoTotemOn(b.cfg) || config.RuleAutoArmorOn(b.cfg)
+				wantStash := b.stashAuto && !b.stashRunning && b.isInventoryFullLocked()
 				b.mu.Unlock()
 				if isHotbar {
 					b.sendHeldItem(c)
+				}
+				if wantEquip {
+					go b.checkAutoTotemAndArmor()
+				}
+				if wantStash {
+					go b.maybeAutoStash()
+				}
+			} else if p.WindowID == protocol.WindowIDOffHand {
+				b.mu.Lock()
+				if p.Slot == 0 {
+					b.offhand = p.NewItem
+				}
+				wantEquip := config.RuleAutoTotemOn(b.cfg)
+				b.mu.Unlock()
+				if wantEquip {
+					go b.checkAutoTotemAndArmor()
+				}
+			} else if p.WindowID == protocol.WindowIDArmour {
+				b.mu.Lock()
+				if p.Slot < 4 {
+					b.armor[p.Slot] = p.NewItem
+				}
+				wantEquip := config.RuleAutoArmorOn(b.cfg)
+				b.mu.Unlock()
+				if wantEquip {
+					go b.checkAutoTotemAndArmor()
 				}
 			} else if p.WindowID < 119 {
 				b.mu.Lock()
@@ -1240,6 +1337,7 @@ func (b *Bot) readPackets(c *minecraft.Conn) error {
 			if _, ok := p.TransactionData.(*protocol.NormalTransactionData); ok {
 				b.mu.Lock()
 				heldChanged := false
+				invUpdated := false
 				for _, action := range p.Actions {
 					if action.SourceType == protocol.InventoryActionSourceContainer {
 						if windowID, ok := action.WindowID.Value(); ok && windowID == protocol.WindowIDInventory {
@@ -1249,6 +1347,7 @@ func (b *Bot) readPackets(c *minecraft.Conn) error {
 								b.inventory = grown
 							}
 							b.inventory[action.InventorySlot] = action.NewItem
+							invUpdated = true
 							if byte(action.InventorySlot) == b.hotbarSlot {
 								b.heldItem = action.NewItem
 								heldChanged = true
@@ -1256,9 +1355,17 @@ func (b *Bot) readPackets(c *minecraft.Conn) error {
 						}
 					}
 				}
+				wantEquip := invUpdated && (config.RuleAutoTotemOn(b.cfg) || config.RuleAutoArmorOn(b.cfg))
+				wantStash := invUpdated && b.stashAuto && !b.stashRunning && b.isInventoryFullLocked()
 				b.mu.Unlock()
 				if heldChanged {
 					b.sendHeldItem(c)
+				}
+				if wantEquip {
+					go b.checkAutoTotemAndArmor()
+				}
+				if wantStash {
+					go b.maybeAutoStash()
 				}
 			}
 		}
@@ -1267,13 +1374,17 @@ func (b *Bot) readPackets(c *minecraft.Conn) error {
 
 func (b *Bot) handleRespawn(c *minecraft.Conn, p *packet.Respawn) {
 	entityID := p.EntityRuntimeID
+	b.mu.Lock()
 	if entityID == 0 {
-		b.mu.Lock()
 		entityID = b.entityID
-		b.mu.Unlock()
 	}
+	autoRespawn := config.RuleAutoRespawnOn(b.cfg)
+	autoDeathBack := config.RuleAutoDeathBackOn(b.cfg)
+	b.mu.Unlock()
+
 	switch p.State {
 	case packet.RespawnStateSearchingForSpawn:
+		b.saveDeathWaypoint()
 		b.mu.Lock()
 		b.pos = p.Position
 		b.last = p.Position
@@ -1281,18 +1392,43 @@ func (b *Bot) handleRespawn(c *minecraft.Conn, p *packet.Respawn) {
 		b.stuckTicks = 0
 		b.entityID = entityID
 		b.mu.Unlock()
+		if !autoRespawn {
+			return
+		}
 		if err := c.WritePacket(&packet.Respawn{
 			Position: p.Position, State: packet.RespawnStateClientReadyToSpawn, EntityRuntimeID: entityID,
 		}); err != nil {
 			log.Println("bebot: respawn response failed:", ExplainError(err))
 		}
 	case packet.RespawnStateReadyToSpawn:
+		if !autoRespawn {
+			return
+		}
 		if err := c.WritePacket(&packet.PlayerAction{
 			EntityRuntimeID: entityID,
 			ActionType:      protocol.PlayerActionRespawn,
 			BlockFace:       -1,
 		}); err != nil {
 			log.Println("bebot: respawn action failed:", ExplainError(err))
+			return
+		}
+		b.mu.Lock()
+		b.isDead = false
+		deathWP, hasDeath := b.waypoints["death"]
+		wantEquip := config.RuleAutoTotemOn(b.cfg) || config.RuleAutoArmorOn(b.cfg)
+		b.mu.Unlock()
+		if wantEquip {
+			go func() {
+				time.Sleep(250 * time.Millisecond)
+				b.checkAutoTotemAndArmor()
+			}()
+		}
+		if autoDeathBack && hasDeath {
+			target := protocol.BlockPos{int32(deathWP.X), int32(deathWP.Y), int32(deathWP.Z)}
+			go func() {
+				time.Sleep(1 * time.Second)
+				b.StartPath(target, "")
+			}()
 		}
 	}
 }

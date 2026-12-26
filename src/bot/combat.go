@@ -16,7 +16,7 @@ func (b *Bot) logPlayerEvent(event, name string) {
 	if name == "" {
 		return
 	}
-	fmt.Printf("[player - %s] %s %s\n", time.Now().Format("2006-01-02 15:04:05"), event, cleanChatName(name))
+	log.Printf("[player] %s %s\n", event, cleanChatName(name))
 }
 
 func (b *Bot) online() {

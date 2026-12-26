@@ -84,6 +84,7 @@ func playerMetadataState(metadata protocol.EntityMetadata) (sneaking, sprinting,
 
 func (b *Bot) moveTick(c *minecraft.Conn, jump bool) protocol.InputFlags {
 	stalled := b.isServerStalled()
+	var ensureToolPos *protocol.BlockPos
 	b.mu.Lock()
 	if b.mineActive {
 		if b.mineCurrent == nil {
@@ -171,6 +172,8 @@ func (b *Bot) moveTick(c *minecraft.Conn, jump bool) protocol.InputFlags {
 				b.facingPitch = pitch
 
 				if b.breakTarget == nil {
+					posCopy := *b.mineCurrent
+					ensureToolPos = &posCopy
 					b.beginBreakTrackingLocked(*b.mineCurrent)
 					b.breakAnimation = true
 					b.breakRepeat = false
@@ -180,11 +183,17 @@ func (b *Bot) moveTick(c *minecraft.Conn, jump bool) protocol.InputFlags {
 	}
 	b.mu.Unlock()
 
+	if ensureToolPos != nil {
+		b.ensureBestToolForBlock(*ensureToolPos)
+	}
+
 	var pathReply string
 	if b.IsPathActive() {
 		var pJump bool
 		pJump, pathReply = b.pathFollowTick(c)
 		jump = jump || pJump
+	} else {
+		b.tickPathContinue()
 	}
 	b.mu.Lock()
 	target := b.moveTarget
@@ -192,6 +201,9 @@ func (b *Bot) moveTick(c *minecraft.Conn, jump bool) protocol.InputFlags {
 
 	if pathReply != "" {
 		b.reply(pathReply)
+	}
+	if b.tick%20 == 0 {
+		b.tickTriggers()
 	}
 	var targetPlayer player
 	targetMoved := true
@@ -267,6 +279,9 @@ func (b *Bot) moveTick(c *minecraft.Conn, jump bool) protocol.InputFlags {
 		b.mu.Unlock()
 		if (targetPlayer.id != 0 || targetPlayer.hasLocation) && b.mode != modeLookAt {
 			target = targetPlayer.position
+			if b.mode == modeFollowing {
+				target = target.Add(mgl32.Vec3{b.followOffsetX, 0, b.followOffsetZ})
+			}
 		}
 	}
 	if (b.mode == modeMimic && !targetMoved) || b.mode == modeCamic || b.mode == modeLookAt || b.mode == modeIdle {
@@ -699,7 +714,7 @@ func (b *Bot) moveTick(c *minecraft.Conn, jump bool) protocol.InputFlags {
 				)
 			}
 
-			if ticks >= maxTicks {
+			if ticks >= maxTicks && (ticks == maxTicks || (ticks-maxTicks)%2 == 0) {
 				actions = append(actions,
 					protocol.PlayerBlockAction{Action: int32(protocol.PlayerActionPredictDestroyBlock), BlockPos: *bt, Face: btFace},
 				)
@@ -725,7 +740,7 @@ func (b *Bot) moveTick(c *minecraft.Conn, jump bool) protocol.InputFlags {
 				b.mu.Lock()
 				if b.breakRepeat {
 					b.breakTicks = 0
-				} else if b.mineActive {
+				} else if b.mineActive && (b.gameMode == 1 || b.gameMode == 4) {
 					if b.mineAttempts != nil {
 						b.mineAttempts[*bt] = 2
 					}
@@ -743,7 +758,7 @@ func (b *Bot) moveTick(c *minecraft.Conn, jump bool) protocol.InputFlags {
 					if b.mineCount%25 == 0 || len(b.mineQueue) == 0 {
 						log.Printf("bebot: mined %d/%d blocks\n", b.mineCount, b.mineTotal)
 					}
-				} else {
+				} else if !b.mineActive {
 					b.breakTarget = nil
 					b.breakTicks = 0
 				}
@@ -778,6 +793,10 @@ func (b *Bot) moveTick(c *minecraft.Conn, jump bool) protocol.InputFlags {
 		auth.InputData.Set(packet.InputFlagPerformItemInteraction)
 		auth.InteractPitch = pitch
 		auth.InteractYaw = yaw
+	}
+
+	if !stalled {
+		b.tickEat(&auth)
 	}
 
 	if stalled {

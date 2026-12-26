@@ -153,7 +153,25 @@ func (b *Bot) startPath(target protocol.BlockPos, playerName string) {
 
 	res, _ := b.pathPlanner.Plan(wv, startNode, goalNode, b.pathSearchOptions())
 	if len(res.Nodes) <= 1 {
-		b.reply(fmt.Sprintf("[Bebot] Cannot find a path to <%d, %d, %d> (blocked or terrain not loaded).", target.X(), target.Y(), target.Z()))
+		b.mu.Lock()
+		cont := b.pathContinue
+		alreadySent := b.pathContinueStuckSent
+		if cont {
+			b.pathContinueWaiting = true
+			b.pathContinueRetryTick = b.tick + b.cfg.PathfindingContinueRetryTicks()
+			b.pathContinueStuckSinceTick = b.tick
+			b.pathContinueStuckSent = true
+			b.mode = modeIdle
+			b.moving = false
+		}
+		b.mu.Unlock()
+		if !cont || !alreadySent {
+			if cont {
+				b.reply(fmt.Sprintf("[Bebot] Stuck: cannot find a path to <%d, %d, %d> yet; idling until unblocked...", target.X(), target.Y(), target.Z()))
+			} else {
+				b.reply(fmt.Sprintf("[Bebot] Cannot find a path to <%d, %d, %d> (blocked or terrain not loaded).", target.X(), target.Y(), target.Z()))
+			}
+		}
 		return
 	}
 
@@ -215,8 +233,12 @@ func (b *Bot) stopPath() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
-	wasActive := b.pathActive
+	wasActive := b.pathActive || b.pathContinue
 	b.pathActive = false
+	b.pathContinue = false
+	b.pathContinueWaiting = false
+	b.pathContinuePlayer = ""
+	b.pathContinueStuckSent = false
 	b.pathMoves = nil
 	b.pathNodes = nil
 	b.pathIndex = 0
@@ -240,6 +262,105 @@ func appendFeetDebugMap(msg string, wv pathfind.WorldView, botPos mgl32.Vec3, ta
 		return msg
 	}
 	return msg + "\n" + formatFeetDebugMap(wv, vec3ToBlockPos(botPos), target)
+}
+
+func (b *Bot) tryInteractDoorLocked(pos protocol.BlockPos) {
+	if b.placePending != nil || b.conn == nil {
+		return
+	}
+	if pos == b.lastDoorInteractPos && b.tick-b.lastDoorInteractTick < 15 {
+		return
+	}
+	b.lastDoorInteractPos = pos
+	b.lastDoorInteractTick = b.tick
+	face := determineBlockFace(b.pos, pos)
+	rid := b.blockRuntimeIDs[pos]
+	if rid == 0 && b.chunkCache != nil && b.chunkCache.IsEnabled() {
+		rid, _ = b.chunkCache.BlockAt(pos)
+	}
+	b.placePending = &protocol.UseItemTransactionData{
+		ActionType:       protocol.UseItemActionClickBlock,
+		TriggerType:      protocol.TriggerTypePlayerInput,
+		BlockPosition:    pos,
+		BlockFace:        face,
+		HotBarSlot:       int32(b.hotbarSlot),
+		HeldItem:         b.heldItem,
+		Position:         b.pos,
+		ClickedPosition:  faceClickPosition(face),
+		BlockRuntimeID:   rid,
+		ClientPrediction: protocol.ClientPredictionSuccess,
+	}
+	b.placePendingSwing = true
+}
+
+func (b *Bot) tryScaffoldPlaceLocked(targetPos protocol.BlockPos) {
+	if b.placePending != nil || b.conn == nil {
+		return
+	}
+	if targetPos == b.lastScaffoldPos && b.tick-b.lastScaffoldTick < 4 {
+		return
+	}
+	heldName := b.itemNameLocked(b.heldItem.Stack.ItemType.NetworkID)
+	if b.heldItem.Stack.Count == 0 || !isPlaceableBlockItem(heldName, b.heldItem) {
+		foundHotbar := -1
+		for i := 0; i < 9 && i < len(b.inventory); i++ {
+			item := b.inventory[i]
+			if item.Stack.Count > 0 && isPlaceableBlockItem(b.itemNameLocked(item.Stack.ItemType.NetworkID), item) {
+				foundHotbar = i
+				break
+			}
+		}
+		if foundHotbar < 0 {
+			return
+		}
+		b.hotbarSlot = byte(foundHotbar)
+		b.heldItem = b.inventory[foundHotbar]
+		go b.selectHotbarQuiet(byte(foundHotbar))
+	}
+
+	// Find an adjacent non-air neighbor block to click against.
+	neighbors := []struct {
+		off  protocol.BlockPos
+		face int32
+	}{
+		{protocol.BlockPos{0, -1, 0}, 1},
+		{protocol.BlockPos{-1, 0, 0}, 5},
+		{protocol.BlockPos{1, 0, 0}, 4},
+		{protocol.BlockPos{0, 0, -1}, 3},
+		{protocol.BlockPos{0, 0, 1}, 2},
+		{protocol.BlockPos{0, 1, 0}, 0},
+	}
+	clickedPos := targetPos
+	clickedFace := int32(1)
+	var neighborRID uint32
+	for _, nb := range neighbors {
+		np := protocol.BlockPos{targetPos.X() + nb.off.X(), targetPos.Y() + nb.off.Y(), targetPos.Z() + nb.off.Z()}
+		if b.getBlockTypeLocked(np) != pathfind.BlockAir {
+			clickedPos = np
+			clickedFace = nb.face
+			neighborRID = b.blockRuntimeIDs[np]
+			if neighborRID == 0 && b.chunkCache != nil && b.chunkCache.IsEnabled() {
+				neighborRID, _ = b.chunkCache.BlockAt(np)
+			}
+			break
+		}
+	}
+
+	b.lastScaffoldPos = targetPos
+	b.lastScaffoldTick = b.tick
+	b.placePending = &protocol.UseItemTransactionData{
+		ActionType:       protocol.UseItemActionClickBlock,
+		TriggerType:      protocol.TriggerTypePlayerInput,
+		BlockPosition:    clickedPos,
+		BlockFace:        clickedFace,
+		HotBarSlot:       int32(b.hotbarSlot),
+		HeldItem:         b.heldItem,
+		Position:         b.pos,
+		ClickedPosition:  faceClickPosition(clickedFace),
+		BlockRuntimeID:   neighborRID,
+		ClientPrediction: protocol.ClientPredictionSuccess,
+	}
+	b.placePendingSwing = true
 }
 
 // formatFeetDebugMap constructs a 9x9 top-down ASCII map at bot feet level.
@@ -330,6 +451,39 @@ func (b *Bot) pathFollowTick(c *minecraft.Conn) (jump bool, replyMsg string) {
 		}
 	}
 
+	// Proactive mid-segment re-plan when following a moving player in continue mode
+	if b.pathContinue && b.pathContinuePlayer != "" && b.tick%20 == 0 {
+		if pl, ok := b.players[strings.ToLower(b.pathContinuePlayer)]; ok && pl.online && (pl.hasLocation || pl.id != 0) {
+			newTarget := vec3ToBlockPos(pl.position)
+			pdx := float64(newTarget.X() - b.pathTargetPos.X())
+			pdy := float64(newTarget.Y() - b.pathTargetPos.Y())
+			pdz := float64(newTarget.Z() - b.pathTargetPos.Z())
+			if math.Sqrt(pdx*pdx+pdy*pdy+pdz*pdz) > 5.0 {
+				botPos := b.pos
+				planner := b.pathPlanner
+				b.mu.Unlock()
+				wv := NewBotWorldView(b)
+				startNode := wv.FindStandingNode(vec3ToBlockPos(botPos))
+				goalNode := wv.FindGoalNode(newTarget)
+				res, _ := planner.Plan(wv, startNode, goalNode, b.pathSearchOptions())
+				b.mu.Lock()
+				if len(res.Nodes) > 1 && b.pathActive {
+					b.pathNodes = res.Nodes
+					b.pathMoves = res.Moves
+					b.pathIndex = 1
+					b.pathTargetPos = newTarget
+					b.pathContinueTarget = newTarget
+					b.pathNodeTicks = 0
+					b.pathStuckTicks = 0
+					b.pathReplanCount = 0
+					curWP := res.Nodes[1]
+					eyeOff := botEyeOffset(b.pos)
+					b.moveTarget = mgl32.Vec3{float32(curWP.X()) + 0.5, float32(curWP.Y()) + eyeOff, float32(curWP.Z()) + 0.5}
+				}
+			}
+		}
+	}
+
 	// Completion check for current path segment
 	if b.pathIndex >= len(b.pathNodes) {
 		return b.onSegmentCompleteLocked()
@@ -413,8 +567,28 @@ func (b *Bot) pathFollowTick(c *minecraft.Conn) (jump bool, replyMsg string) {
 	b.mode = modeMoving
 
 	isHigherWP := float32(curWP.Y())+eyeOff > b.pos.Y()+0.3
-	if (isStepUpMove || isClimbUpMove || isHigherWP) && (hDist <= 1.25 || isClimbUpMove) {
+	if (isStepUpMove || isClimbUpMove || curMove.Type == pathfind.MovePillarUp || isHigherWP) && (hDist <= 1.25 || isClimbUpMove || curMove.Type == pathfind.MovePillarUp) {
 		jump = true
+	}
+	if config.RuleAutoDoorsOn(b.cfg) {
+		if wpFeetType == pathfind.BlockGate {
+			b.tryInteractDoorLocked(curWP)
+		} else if b.getBlockTypeLocked(protocol.BlockPos{curWP.X(), curWP.Y() + 1, curWP.Z()}) == pathfind.BlockGate {
+			b.tryInteractDoorLocked(protocol.BlockPos{curWP.X(), curWP.Y() + 1, curWP.Z()})
+		}
+	}
+	if config.RuleAutoScaffoldOn(b.cfg) {
+		switch curMove.Type {
+		case pathfind.MoveScaffoldBridge:
+			supportPos := protocol.BlockPos{curWP.X(), curWP.Y() - 1, curWP.Z()}
+			if b.getBlockTypeLocked(supportPos) == pathfind.BlockAir {
+				b.tryScaffoldPlaceLocked(supportPos)
+			}
+		case pathfind.MovePillarUp:
+			if b.pos.Y()-(float32(curMove.From.Y())+eyeOff) >= 0.70 && b.getBlockTypeLocked(curMove.From) == pathfind.BlockAir {
+				b.tryScaffoldPlaceLocked(curMove.From)
+			}
+		}
 	}
 	if isGapJumpMove {
 		fromCenterX := float32(curMove.From.X()) + 0.5
@@ -466,8 +640,22 @@ func (b *Bot) pathFollowTick(c *minecraft.Conn) (jump bool, replyMsg string) {
 			b.pathReplanCount = 0
 			botPos := b.pos
 			silentLogs := config.PathfindingSilentLogsOn(b.cfg)
+			cont := b.pathContinue
+			alreadySent := b.pathContinueStuckSent
+			if cont {
+				b.pathContinueWaiting = true
+				b.pathContinueRetryTick = b.tick + b.cfg.PathfindingContinueRetryTicks()
+				b.pathContinueStuckSinceTick = b.tick
+				b.pathContinueStuckSent = true
+			}
 			b.mu.Unlock()
 
+			if cont {
+				if alreadySent {
+					return false, ""
+				}
+				return false, fmt.Sprintf("[Bebot] Stuck trying to reach <%d, %d, %d>; idling until unblocked...", target.X(), target.Y(), target.Z())
+			}
 			wv := NewBotWorldView(b)
 			msg := fmt.Sprintf("[Bebot] Cannot reach destination <%d, %d, %d>! Failed to make progress after multiple replan attempts, giving up.",
 				target.X(), target.Y(), target.Z())
@@ -506,8 +694,22 @@ func (b *Bot) pathFollowTick(c *minecraft.Conn) (jump bool, replyMsg string) {
 			b.moving = false
 			b.pathReplanCount = 0
 			silentLogs := config.PathfindingSilentLogsOn(b.cfg)
+			cont := b.pathContinue
+			alreadySent := b.pathContinueStuckSent
+			if cont {
+				b.pathContinueWaiting = true
+				b.pathContinueRetryTick = b.tick + b.cfg.PathfindingContinueRetryTicks()
+				b.pathContinueStuckSinceTick = b.tick
+				b.pathContinueStuckSent = true
+			}
 			b.mu.Unlock()
 
+			if cont {
+				if alreadySent {
+					return false, ""
+				}
+				return false, fmt.Sprintf("[Bebot] Path blocked towards <%d, %d, %d>; idling until unblocked...", target.X(), target.Y(), target.Z())
+			}
 			msg := fmt.Sprintf("[Bebot] Path blocked! Could not find detour to destination <%d, %d, %d>.",
 				target.X(), target.Y(), target.Z())
 			return false, appendFeetDebugMap(msg, wv, botPos, target, silentLogs)
@@ -546,6 +748,18 @@ func (b *Bot) onSegmentCompleteLocked() (jump bool, replyMsg string) {
 		b.pathActive = false
 		b.mode = modeIdle
 		b.moving = false
+		if b.patrolActive {
+			return b.advancePatrolLocked()
+		}
+		if b.pathContinue && b.pathContinuePlayer != "" {
+			b.pathContinueWaiting = true
+			b.pathContinueStuckSent = false
+			b.pathContinueRetryTick = b.tick + 10
+			pName := b.pathContinuePlayer
+			b.mu.Unlock()
+			return false, fmt.Sprintf("[Bebot] Reached %s; continuing to follow if they move...", pName)
+		}
+		b.pathContinue = false
 		b.mu.Unlock()
 		return false, fmt.Sprintf("[Bebot] Destination reached! (<%d, %d, %d>)", target.X(), target.Y(), target.Z())
 	}
@@ -616,7 +830,22 @@ func (b *Bot) onSegmentCompleteLocked() (jump bool, replyMsg string) {
 	hunger := b.hunger
 	hungerKnown := b.hungerKnown
 	silentLogs := config.PathfindingSilentLogsOn(b.cfg)
+	cont := b.pathContinue
+	alreadySent := b.pathContinueStuckSent
+	if cont {
+		b.pathContinueWaiting = true
+		b.pathContinueRetryTick = b.tick + b.cfg.PathfindingContinueRetryTicks()
+		b.pathContinueStuckSinceTick = b.tick
+		b.pathContinueStuckSent = true
+	}
 	b.mu.Unlock()
+	if cont {
+		if alreadySent {
+			return false, ""
+		}
+		return false, fmt.Sprintf("[Bebot] Stuck at <%d, %d, %d> towards <%d, %d, %d>; idling until unblocked...",
+			curBlock.X(), curBlock.Y(), curBlock.Z(), target.X(), target.Y(), target.Z())
+	}
 	opts := b.pathSearchOptions()
 	if !silentLogs {
 		log.Printf("bebot: path segment stopped at %v towards %v (allowGapJumps=%v hunger=%.1f known=%v missingSubChunks=%d)\n",
@@ -631,4 +860,84 @@ func (b *Bot) onSegmentCompleteLocked() (jump bool, replyMsg string) {
 	msg := fmt.Sprintf("[Bebot] Cannot progress further towards <%d, %d, %d> (reached <%d, %d, %d>, %.1fm away, blocked or unmapped terrain).",
 		target.X(), target.Y(), target.Z(), curBlock.X(), curBlock.Y(), curBlock.Z(), distToFinal)
 	return false, appendFeetDebugMap(msg, wv, botPos, target, silentLogs)
+}
+
+// tickPathContinue retries blocked paths or re-paths toward a moving player
+// when `goto ... true` (continue mode) is idling.
+func (b *Bot) tickPathContinue() {
+	b.mu.Lock()
+	if !b.pathContinue || !b.pathContinueWaiting || b.pathActive || b.tick < b.pathContinueRetryTick {
+		b.mu.Unlock()
+		return
+	}
+	retryTicks := b.cfg.PathfindingContinueRetryTicks()
+	if b.pathContinueStuckSent && b.pathContinueStuckSinceTick > 0 && b.tick-b.pathContinueStuckSinceTick >= 600 && retryTicks < 80 {
+		// Slow down retries to 4s after 30s stuck to reduce A* CPU usage.
+		retryTicks = 80
+	}
+	b.pathContinueRetryTick = b.tick + retryTicks
+	target := b.pathContinueTarget
+	playerName := b.pathContinuePlayer
+	botPos := b.pos
+	stuck := b.pathContinueStuckSent
+	if playerName != "" {
+		if pl, ok := b.players[strings.ToLower(playerName)]; ok && pl.online && (pl.hasLocation || pl.id != 0) {
+			target = vec3ToBlockPos(pl.position)
+			b.pathContinueTarget = target
+		}
+	}
+	planner := b.pathPlanner
+	cc := b.chunkCache
+	b.mu.Unlock()
+
+	if !stuck && playerName != "" {
+		dx := float64(target.X()) + 0.5 - float64(botPos.X())
+		dy := float64(target.Y()) - float64(botPos.Y())
+		dz := float64(target.Z()) + 0.5 - float64(botPos.Z())
+		if math.Sqrt(dx*dx+dy*dy+dz*dz) < 2.0 {
+			return
+		}
+	}
+
+	if cc != nil && cc.IsEnabled() {
+		if missing := cc.MissingOffsets(); len(missing) > 0 {
+			b.requestSubChunks(cc.Center(), missing)
+		}
+	}
+	if planner == nil {
+		return
+	}
+	wv := NewBotWorldView(b)
+	startNode := wv.FindStandingNode(vec3ToBlockPos(botPos))
+	goalNode := wv.FindGoalNode(target)
+	res, _ := planner.Plan(wv, startNode, goalNode, b.pathSearchOptions())
+	if len(res.Nodes) <= 1 {
+		return
+	}
+
+	b.mu.Lock()
+	if !b.pathContinue || !b.pathContinueWaiting || b.pathActive {
+		b.mu.Unlock()
+		return
+	}
+	b.pathContinueWaiting = false
+	b.pathContinueStuckSent = false
+	b.pathActive = true
+	b.pathMoves = res.Moves
+	b.pathNodes = res.Nodes
+	b.pathIndex = 1
+	b.pathTargetPos = target
+	b.pathTargetName = playerName
+	b.pathStuckTicks = 0
+	b.pathNodeTicks = 0
+	b.pathReplanCount = 0
+	b.pathChunkWaitTicks = 0
+	b.pathLastPos = b.pos
+	curWP := res.Nodes[1]
+	eyeOff := botEyeOffset(b.pos)
+	b.moveTarget = mgl32.Vec3{float32(curWP.X()) + 0.5, float32(curWP.Y()) + eyeOff, float32(curWP.Z()) + 0.5}
+	b.mode = modeMoving
+	b.mu.Unlock()
+
+	b.reply(fmt.Sprintf("[Bebot] Resuming path towards <%d, %d, %d> (%d nodes).", target.X(), target.Y(), target.Z(), len(res.Nodes)))
 }

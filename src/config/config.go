@@ -35,6 +35,24 @@ func OverrideAppearanceOn(sc SkinConfig) bool {
 	return *sc.OverrideAppearance
 }
 
+// DefaultDurabilityGuardThreshold is the default remaining durability at or below
+// which durability-guard swaps off a tool to prevent it from breaking.
+const DefaultDurabilityGuardThreshold = 5
+
+// RulesConfig configures automated bot survival and utility rules.
+type RulesConfig struct {
+	AutoEat                  *bool `json:"auto_eat,omitempty" toml:"auto-eat,omitempty"`
+	AutoRespawn              *bool `json:"auto_respawn,omitempty" toml:"auto-respawn,omitempty"`
+	AutoDeathBack            *bool `json:"auto_death_back,omitempty" toml:"auto-death-back,omitempty"`
+	AutoTotem                *bool `json:"auto_totem,omitempty" toml:"auto-totem,omitempty"`
+	AutoArmor                *bool `json:"auto_armor,omitempty" toml:"auto-armor,omitempty"`
+	AutoDoors                *bool `json:"auto_doors,omitempty" toml:"auto-doors,omitempty"`
+	AutoScaffold             *bool `json:"auto_scaffold,omitempty" toml:"auto-scaffold,omitempty"`
+	AutoTool                 *bool `json:"auto_tool,omitempty" toml:"auto-tool,omitempty"`
+	DurabilityGuard          *bool `json:"durability_guard,omitempty" toml:"durability-guard,omitempty"`
+	DurabilityGuardThreshold int   `json:"durability_guard_threshold,omitempty" toml:"durability-guard-threshold,omitempty"`
+}
+
 // MiningConfig holds parameters for the mining controller.
 type MiningConfig struct {
 	TimeoutSec float64 `json:"timeout_sec" toml:"timeout_sec"`
@@ -116,14 +134,18 @@ func (w PathfindingWeights) Sanitized() PathfindingWeights {
 	return w
 }
 
+// DefaultPathfindingContinueRetryMs is the base retry interval (ms) for `goto ... true` when waiting/stuck.
+const DefaultPathfindingContinueRetryMs = 1000
+
 // PathfindingConfig configures 3D path planning and its data auto-loading.
 // AutoLoad is nil by default (true): goto loads missing palette and chunk data
 // automatically unless explicitly disabled.
 type PathfindingConfig struct {
-	AutoLoad       *bool              `json:"auto_load,omitempty" toml:"auto-load,omitempty"`
-	MaxNodes       int                `json:"max_nodes,omitempty" toml:"max-nodes,omitempty"`
-	TimeoutMs      int                `json:"timeout_ms,omitempty" toml:"timeout-ms,omitempty"`
-	AllowDiagonals *bool              `json:"allow_diagonals,omitempty" toml:"allow-diagonals,omitempty"`
+	AutoLoad        *bool              `json:"auto_load,omitempty" toml:"auto-load,omitempty"`
+	MaxNodes        int                `json:"max_nodes,omitempty" toml:"max-nodes,omitempty"`
+	TimeoutMs       int                `json:"timeout_ms,omitempty" toml:"timeout-ms,omitempty"`
+	ContinueRetryMs int                `json:"continue_retry_ms,omitempty" toml:"continue-retry-ms,omitempty"`
+	AllowDiagonals  *bool              `json:"allow_diagonals,omitempty" toml:"allow-diagonals,omitempty"`
 	AllowDrops     *bool              `json:"allow_drops,omitempty" toml:"allow-drops,omitempty"`
 	AllowGapJumps  *bool              `json:"allow_gap_jumps,omitempty" toml:"allow-gap-jumps,omitempty"`
 	SilentLogs     *bool              `json:"silent_logs,omitempty" toml:"silent-logs,omitempty"`
@@ -139,10 +161,29 @@ const DefaultServerStallThresholdMs = 250
 // DefaultNearestPlayerScanTicks is the fallback interval (in 20 Hz game ticks) between nearest-player scans.
 const DefaultNearestPlayerScanTicks = 5
 
+// DefaultDropItemMode is the default drop protocol mode ("item_stack" or "legacy").
+const DefaultDropItemMode = "item_stack"
+
+// DropItemMode returns the configured drop item mode ("item_stack" or "legacy"),
+// defaulting to DefaultDropItemMode when unset or unrecognized.
+func DropItemMode(cfg Config) string {
+	switch strings.ToLower(strings.TrimSpace(cfg.Behaviour.DropItemMode)) {
+	case "legacy":
+		return "legacy"
+	case "item_stack", "itemstack", "stack", "":
+		return DefaultDropItemMode
+	default:
+		return DefaultDropItemMode
+	}
+}
+
 // DebugPacketDumpConfig configures packet-level debug dumping.
 type DebugPacketDumpConfig struct {
 	Text            *bool `json:"text,omitempty" toml:"text,omitempty"`
 	SubChunkRequest *bool `json:"sub_chunk_request,omitempty" toml:"sub-chunk-request,omitempty"`
+	PlayerLocation  *bool `json:"player_location,omitempty" toml:"player-location,omitempty"`
+	LocatorBar      *bool `json:"locator_bar,omitempty" toml:"locator-bar,omitempty"`
+	BlockEvent      *bool `json:"block_event,omitempty" toml:"block-event,omitempty"`
 }
 
 // DebugDumpConfig groups debug dump toggles.
@@ -178,8 +219,10 @@ type Config struct {
 		DedupBotReply          *bool             `json:"dedup_bot_reply,omitempty" toml:"dedup-bot-reply,omitempty"`
 		PaletteLoad            *bool             `json:"palette_load,omitempty" toml:"palette-load,omitempty"`
 		ChunkLoad              *bool             `json:"chunk_load,omitempty" toml:"chunk-load,omitempty"`
+		DropItemMode           string            `json:"drop_item_mode,omitempty" toml:"drop-item-mode,omitempty"`
 		Pathfinding            PathfindingConfig `json:"pathfinding" toml:"pathfinding"`
 		Mining                 MiningConfig      `json:"mining" toml:"mining"`
+		Rules                  RulesConfig       `json:"rules,omitzero" toml:"rules,omitzero"`
 	} `json:"behaviour" toml:"behaviour"`
 	Debug DebugConfig `json:"debug,omitzero" toml:"debug,omitzero"`
 }
@@ -234,6 +277,33 @@ func DebugDumpPacketSubChunkRequestOn(cfg Config) bool {
 		return false
 	}
 	return *cfg.Debug.Dump.Packet.SubChunkRequest
+}
+
+// DebugDumpPacketPlayerLocationOn reports whether PlayerLocation update logs
+// should be emitted in debug mode. Defaults to false.
+func DebugDumpPacketPlayerLocationOn(cfg Config) bool {
+	if cfg.Debug.Dump.Packet.PlayerLocation == nil {
+		return false
+	}
+	return *cfg.Debug.Dump.Packet.PlayerLocation
+}
+
+// DebugDumpPacketLocatorBarOn reports whether LocatorBar update logs
+// should be emitted in debug mode. Defaults to false.
+func DebugDumpPacketLocatorBarOn(cfg Config) bool {
+	if cfg.Debug.Dump.Packet.LocatorBar == nil {
+		return false
+	}
+	return *cfg.Debug.Dump.Packet.LocatorBar
+}
+
+// DebugDumpPacketBlockEventOn reports whether BlockEvent logs
+// should be emitted in debug mode. Defaults to false.
+func DebugDumpPacketBlockEventOn(cfg Config) bool {
+	if cfg.Debug.Dump.Packet.BlockEvent == nil {
+		return false
+	}
+	return *cfg.Debug.Dump.Packet.BlockEvent
 }
 
 // ChunkLoadOn reports whether the chunk cache should be enabled on join.
@@ -293,6 +363,79 @@ func PathfindingSilentLogsOn(cfg Config) bool {
 		return false
 	}
 	return *v
+}
+
+// PathfindingContinueRetryTicks returns the base retry interval in 20 Hz ticks
+// for `goto ... true` when stuck or waiting (defaults to 20 ticks / 1000ms).
+func (cfg Config) PathfindingContinueRetryTicks() uint64 {
+	ms := cfg.Behaviour.Pathfinding.ContinueRetryMs
+	if ms <= 0 {
+		ms = DefaultPathfindingContinueRetryMs
+	}
+	ticks := uint64(ms / 50)
+	if ticks < 1 {
+		return 1
+	}
+	return ticks
+}
+
+// RuleAutoEatOn reports whether auto-eat is enabled. Defaults to false.
+func RuleAutoEatOn(cfg Config) bool {
+	return cfg.Behaviour.Rules.AutoEat != nil && *cfg.Behaviour.Rules.AutoEat
+}
+
+// RuleAutoRespawnOn reports whether auto-respawn is enabled. Defaults to false.
+func RuleAutoRespawnOn(cfg Config) bool {
+	return cfg.Behaviour.Rules.AutoRespawn != nil && *cfg.Behaviour.Rules.AutoRespawn
+}
+
+// RuleAutoDeathBackOn reports whether returning to the death waypoint after
+// auto-respawn is enabled. Defaults to false.
+func RuleAutoDeathBackOn(cfg Config) bool {
+	return cfg.Behaviour.Rules.AutoDeathBack != nil && *cfg.Behaviour.Rules.AutoDeathBack
+}
+
+// RuleAutoTotemOn reports whether auto-totem offhand equipping is enabled. Defaults to false.
+func RuleAutoTotemOn(cfg Config) bool {
+	return cfg.Behaviour.Rules.AutoTotem != nil && *cfg.Behaviour.Rules.AutoTotem
+}
+
+// RuleAutoArmorOn reports whether auto-armor equipping is enabled. Defaults to false.
+func RuleAutoArmorOn(cfg Config) bool {
+	return cfg.Behaviour.Rules.AutoArmor != nil && *cfg.Behaviour.Rules.AutoArmor
+}
+
+// RuleAutoDoorsOn reports whether opening wooden doors/fence gates during
+// pathfinding is enabled. Defaults to false.
+func RuleAutoDoorsOn(cfg Config) bool {
+	return cfg.Behaviour.Rules.AutoDoors != nil && *cfg.Behaviour.Rules.AutoDoors
+}
+
+// RuleAutoScaffoldOn reports whether bridging/pillaring with hotbar blocks
+// during pathfinding is enabled. Defaults to false.
+func RuleAutoScaffoldOn(cfg Config) bool {
+	return cfg.Behaviour.Rules.AutoScaffold != nil && *cfg.Behaviour.Rules.AutoScaffold
+}
+
+// RuleAutoToolOn reports whether auto-tool selection during mining/breaking is
+// enabled. Defaults to false.
+func RuleAutoToolOn(cfg Config) bool {
+	return cfg.Behaviour.Rules.AutoTool != nil && *cfg.Behaviour.Rules.AutoTool
+}
+
+// RuleDurabilityGuardOn reports whether swapping off tools at or below
+// DurabilityGuardThreshold remaining durability is enabled. Defaults to false.
+func RuleDurabilityGuardOn(cfg Config) bool {
+	return cfg.Behaviour.Rules.DurabilityGuard != nil && *cfg.Behaviour.Rules.DurabilityGuard
+}
+
+// DurabilityGuardThreshold returns the remaining durability threshold at or
+// below which durability-guard swaps off a tool (defaults to 5).
+func (cfg Config) DurabilityGuardThreshold() int {
+	if cfg.Behaviour.Rules.DurabilityGuardThreshold <= 0 {
+		return DefaultDurabilityGuardThreshold
+	}
+	return cfg.Behaviour.Rules.DurabilityGuardThreshold
 }
 
 // ServerStallThreshold returns the configured duration without server packets before considering the server stalled.

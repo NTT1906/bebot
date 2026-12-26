@@ -16,6 +16,7 @@ import (
 )
 
 func (b *Bot) startBreaking(pos protocol.BlockPos, animate bool, repeat bool) {
+	b.ensureBestToolForBlock(pos)
 	b.breakAnimation = animate
 	b.breakRepeat = repeat
 	if b.gameMode == 1 || b.gameMode == 4 {
@@ -101,23 +102,23 @@ func (b *Bot) getBreakDurationLocked() int {
 
 	switch {
 	case strings.Contains(name, "netherite_pickaxe"):
-		return 4
+		return 3
 	case strings.Contains(name, "diamond_pickaxe"):
-		return 5
-	case strings.Contains(name, "golden_pickaxe"):
 		return 4
+	case strings.Contains(name, "golden_pickaxe"):
+		return 3
 	case strings.Contains(name, "iron_pickaxe"):
-		return 8
+		return 6
 	case strings.Contains(name, "stone_pickaxe"):
-		return 12
+		return 10
 	case strings.Contains(name, "wooden_pickaxe"):
-		return 20
+		return 18
 	case strings.Contains(name, "axe"):
 		return 4
 	case strings.Contains(name, "shovel"):
-		return 4
+		return 3
 	case strings.Contains(name, "hoe"):
-		return 4
+		return 3
 	case strings.Contains(name, "shears"):
 		return 2
 	default:
@@ -432,6 +433,38 @@ func (b *Bot) startMiningArea(ax, ay, az, bx, by, bz int32, ticksReq int, repeat
 		b.reply(fmt.Sprintf("Mining space (%d, %d, %d) to (%d, %d, %d): %d blocks queued (%s, %s).",
 			minX, minY, minZ, maxX, maxY, maxZ, total, modeStr, faceStr))
 	}
+
+	// If chunk cache is enabled and either sub-chunks are missing or everything was filtered
+	// (e.g. stale cache or empty sub-chunk created by UpdateBlock), request fresh sub-chunks
+	// covering the mine box so onChunkDataUpdated() can populate the queue.
+	if chunkLoaded && b.conn != nil {
+		boxCenter := protocol.SubChunkPos{((minX + maxX) / 2) >> 4, ((minY + maxY) / 2) >> 4, ((minZ + maxZ) / 2) >> 4}
+		if b.chunkCache.Center() != boxCenter {
+			b.chunkCache.ShiftCenter(boxCenter)
+		}
+		missing := b.chunkCache.MissingOffsets()
+		if len(missing) > 0 {
+			b.requestSubChunks(boxCenter, missing)
+		} else if len(queue) == 0 {
+			var boxOffsets []protocol.SubChunkOffset
+			minSX, maxSX := minX>>4, maxX>>4
+			minSY, maxSY := minY>>4, maxY>>4
+			minSZ, maxSZ := minZ>>4, maxZ>>4
+			for sx := minSX; sx <= maxSX; sx++ {
+				for sy := minSY; sy <= maxSY; sy++ {
+					for sz := minSZ; sz <= maxSZ; sz++ {
+						dx, dy, dz := sx-boxCenter.X(), sy-boxCenter.Y(), sz-boxCenter.Z()
+						if dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1 && dz >= -1 && dz <= 1 {
+							boxOffsets = append(boxOffsets, protocol.SubChunkOffset{int8(dx), int8(dy), int8(dz)})
+						}
+					}
+				}
+			}
+			if len(boxOffsets) > 0 {
+				b.requestSubChunks(boxCenter, boxOffsets)
+			}
+		}
+	}
 }
 
 func (b *Bot) stopMiningArea() {
@@ -519,6 +552,20 @@ func (b *Bot) restartMiningQueue() {
 	} else {
 		log.Printf("bebot: repeating area mining: area is clear, waiting for new blocks to appear\n")
 	}
+}
+
+func (b *Bot) onChunkDataUpdated() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.mineActive || !b.mineWaitingForBlocks {
+		return
+	}
+	for pos := range b.blockRuntimeIDs {
+		if b.isInMineBox(pos) {
+			delete(b.blockRuntimeIDs, pos)
+		}
+	}
+	b.restartMiningQueue()
 }
 
 func sortMineQueue(queue []protocol.BlockPos) {
@@ -640,9 +687,6 @@ func (b *Bot) handleUpdateBlock(pos protocol.BlockPos, runtimeID uint32) {
 		b.knownAirBlocks[pos] = true
 
 		if isCurrentBreak {
-			if b.breakTicks <= 3 {
-				b.mineFastBreak = true
-			}
 			b.breakTarget = nil
 			b.breakTicks = 0
 			b.mineCurrent = nil
@@ -674,8 +718,13 @@ func (b *Bot) handleUpdateBlock(pos protocol.BlockPos, runtimeID uint32) {
 		log.Printf("bebot: block at (%d, %d, %d) did not break into air (runtimeID %d), marked as unmineable\n",
 			pos.X(), pos.Y(), pos.Z(), runtimeID)
 	} else if b.isInMineBox(pos) && !isCurrentBreak {
-		if b.unmineableBlocks != nil {
-			delete(b.unmineableBlocks, pos)
+		if b.unmineableBlocks != nil && b.unmineableBlocks[pos] {
+			// Keep coordinate blacklisted for this mining session so repeated UpdateBlock packets
+			// do not re-queue an unmineable block in an infinite loop.
+			if isRecentFinish {
+				b.mineLastFinishedPos = protocol.BlockPos{}
+			}
+			return
 		}
 		if b.knownAirBlocks != nil {
 			delete(b.knownAirBlocks, pos)

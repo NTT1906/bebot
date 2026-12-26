@@ -81,6 +81,15 @@ func TestConfigCmdGetSetAndPersist(t *testing.T) {
 	if !strings.Contains(replies[len(replies)-1], "debug.dump.packet.sub_chunk_request = <default: false>") {
 		t.Fatalf("expected <default: false> for unset sub_chunk_request, got %q", replies[len(replies)-1])
 	}
+	for _, k := range []string{
+		"debug.dump.packet.player_location = <default: false>",
+		"debug.dump.packet.locator_bar = <default: false>",
+		"debug.dump.packet.block_event = <default: false>",
+	} {
+		if !strings.Contains(replies[len(replies)-1], k) {
+			t.Fatalf("expected %q in cfg list, got %q", k, replies[len(replies)-1])
+		}
+	}
 
 	// Reset fields via magic keywords "~", "default", "def"
 	b.command("cfg behaviour.dedup_bot_reply false")

@@ -175,8 +175,15 @@ type Bot struct {
 	breakRepeat                  bool
 	abortBreakTarget             *protocol.BlockPos
 	inventory                    []protocol.ItemInstance
+	offhand                      protocol.ItemInstance
+	armor                        [4]protocol.ItemInstance
 	hotbarSlot                   byte
 	heldItem                     protocol.ItemInstance
+	autoEquipRunning             bool
+	autoEquipPending             bool
+	autoEatCooldownTicks         int
+	isDead                       bool
+	deathSavedForRespawn         bool
 	mimicLastPos                 mgl32.Vec3
 	mimicPosSet                  bool
 	mimicSneaking, mimicSwimming bool
@@ -251,6 +258,9 @@ type Bot struct {
 	spinActive                   bool
 	spinDirection                float32
 	spinSpeed                    float32
+	eating                       bool
+	eatTicks                     int
+	eatMaxTicks                  int
 	waypointGroups               map[uuid.UUID]int64
 	serverUseHashes              bool
 	serverCustomBlocks           []protocol.BlockEntry
@@ -274,8 +284,37 @@ type Bot struct {
 	testAllowChunkWait bool
 	pathTargetMinDist  float64
 	pathLastPos       mgl32.Vec3
-	pathPlanner       *pathfind.Planner
-	pathOptions       *pathfind.SearchOptions
+	pathPlanner          *pathfind.Planner
+	pathOptions          *pathfind.SearchOptions
+	pathContinue         bool
+	pathContinueWaiting  bool
+	pathContinuePlayer   string
+	pathContinueTarget   protocol.BlockPos
+	pathContinueRetryTick      uint64
+	pathContinueStuckSinceTick uint64
+	pathContinueStuckSent      bool
+	lastDoorInteractPos  protocol.BlockPos
+	lastDoorInteractTick uint64
+	lastScaffoldPos      protocol.BlockPos
+	lastScaffoldTick     uint64
+
+	// Patrol & Stash state
+	patrolActive  bool
+	patrolLoop    bool
+	patrolIndex   int
+	patrolNames   []string
+	patrolTargets []protocol.BlockPos
+	stashTarget   *protocol.BlockPos
+	stashAuto     bool
+	stashRunning  bool
+	stashKeep     []string
+	stashDeposit  []string
+
+	// Formation & Event Triggers
+	followOffsetX float32
+	followOffsetZ float32
+	triggers      []eventTrigger
+	nextTriggerID int
 }
 
 // canGapJumpLocked reports whether the bot has enough hunger/stamina (> 6)
@@ -291,6 +330,21 @@ func (b *Bot) canGapJumpLocked() bool {
 	return b.hunger > 6.0
 }
 
+// hasPlaceableBlockLocked reports whether the bot has at least one placeable
+// block in its inventory (0..35). Caller must hold b.mu.
+func (b *Bot) hasPlaceableBlockLocked() bool {
+	for i, item := range b.inventory {
+		if i >= 36 || item.Stack.Count == 0 {
+			continue
+		}
+		name := b.itemNameLocked(item.Stack.ItemType.NetworkID)
+		if isPlaceableBlockItem(name, item) {
+			return true
+		}
+	}
+	return false
+}
+
 // pathSearchOptions returns the configured A* search options, falling back to
 // built-in defaults for bots constructed without a config (e.g. unit tests).
 func (b *Bot) pathSearchOptions() pathfind.SearchOptions {
@@ -302,10 +356,14 @@ func (b *Bot) pathSearchOptions() pathfind.SearchOptions {
 	}
 	b.mu.Lock()
 	canSprintGap := b.canGapJumpLocked()
+	allowDoors := config.RuleAutoDoorsOn(b.cfg)
+	allowScaffold := config.RuleAutoScaffoldOn(b.cfg) && b.hasPlaceableBlockLocked()
 	b.mu.Unlock()
 	if !canSprintGap {
 		opts.AllowSprintGap = false
 	}
+	opts.AllowDoors = allowDoors
+	opts.AllowScaffold = allowScaffold
 	return opts
 }
 

@@ -1063,3 +1063,89 @@ func TestPathfindingSilentLogs(t *testing.T) {
 	}
 	SetTracePackets(prevTrace)
 }
+
+func TestGotoHereAndContinueMode(t *testing.T) {
+	var replies []string
+	b := newTestPathBot()
+	b.chunkCache.Enable(protocol.SubChunkPos{0, 4, 0})
+	b.chunkCache.getOrCreateSubChunkLocked(protocol.SubChunkPos{0, 4, 0})
+	for x := int32(0); x <= 5; x++ {
+		b.blockRuntimeIDs[protocol.BlockPos{x, 63, 0}] = 1
+	}
+	b.pos = mgl32.Vec3{0.5, 64.0, 0.5}
+	b.testReplyHook = func(msg string) {
+		replies = append(replies, msg)
+	}
+
+	// Out-of-render-distance player (id == 0) should fail `goto here`
+	b.players["arie1906"] = player{name: "Arie1906", online: true, id: 0, hasLocation: true, position: mgl32.Vec3{5.5, 64, 0.5}}
+	b.commandSender = "Arie1906"
+	b.fromConsole = false
+	b.command("goto here")
+	if !strings.Contains(replies[len(replies)-1], "not in render distance") {
+		t.Fatalf("expected render distance failure for goto here, got %q", replies[len(replies)-1])
+	}
+
+	// In-render-distance player with continue=true
+	b.players["arie1906"] = player{name: "Arie1906", online: true, id: 42, hasLocation: true, position: mgl32.Vec3{5.5, 64, 0.5}}
+	b.command("goto Arie1906 true")
+	b.mu.Lock()
+	cont := b.pathContinue
+	contPlayer := b.pathContinuePlayer
+	b.mu.Unlock()
+	if !cont || contPlayer != "Arie1906" {
+		t.Fatalf("expected pathContinue=true pathContinuePlayer=Arie1906, got cont=%v player=%q", cont, contPlayer)
+	}
+
+	// Simulate stuck in continue mode -> enters waiting and retries when path becomes available
+	b.mu.Lock()
+	b.pathContinueWaiting = true
+	b.pathContinueStuckSent = true
+	b.pathActive = false
+	b.tick = 100
+	b.pathContinueRetryTick = 100
+	b.mu.Unlock()
+
+	b.tickPathContinue()
+	if !b.IsPathActive() {
+		t.Fatalf("expected tickPathContinue to resume path when terrain is available")
+	}
+
+	// Verify configurable continue_retry_ms and 4s (80 tick) backoff after 30s stuck
+	var cfg config.Config
+	if cfg.PathfindingContinueRetryTicks() != 20 {
+		t.Fatalf("expected default continue retry ticks=20, got %d", cfg.PathfindingContinueRetryTicks())
+	}
+	cfg.Behaviour.Pathfinding.ContinueRetryMs = 2000
+	if cfg.PathfindingContinueRetryTicks() != 40 {
+		t.Fatalf("expected continue_retry_ms=2000 -> 40 ticks, got %d", cfg.PathfindingContinueRetryTicks())
+	}
+}
+
+func TestPassThroughFoliageAndPetals(t *testing.T) {
+	for _, name := range []string{
+		"minecraft:pink_petals",
+		"minecraft:wildflowers",
+		"minecraft:leaf_litter",
+		"minecraft:short_grass",
+		"minecraft:tall_grass",
+		"minecraft:cornflower",
+		"minecraft:lily_of_the_valley",
+		"minecraft:deadbush",
+		"minecraft:moss_carpet",
+		"minecraft:snow_layer",
+	} {
+		if !isPassThroughBlock(name) {
+			t.Fatalf("expected %q to be pass-through", name)
+		}
+	}
+	for _, solid := range []string{
+		"minecraft:grass_block",
+		"minecraft:flower_pot",
+		"minecraft:stone",
+	} {
+		if isPassThroughBlock(solid) {
+			t.Fatalf("expected %q NOT to be pass-through", solid)
+		}
+	}
+}

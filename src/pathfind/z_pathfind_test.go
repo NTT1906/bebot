@@ -622,3 +622,54 @@ func TestPlan_GapJumpHighWeightPrefersDetour(t *testing.T) {
 		}
 	}
 }
+
+func TestPlan_DoorGateRule(t *testing.T) {
+	w := newMockWorld()
+	for x := int32(0); x <= 2; x++ {
+		w.set(x, 63, 0, BlockSolid)
+	}
+	w.set(1, 64, 0, BlockGate)
+	w.set(1, 65, 0, BlockGate)
+
+	planner := NewPlanner()
+	optsOff := DefaultSearchOptions()
+	if _, ok := planner.Plan(w, protocol.BlockPos{0, 64, 0}, protocol.BlockPos{2, 64, 0}, optsOff); ok {
+		t.Fatalf("expected path through BlockGate to fail when AllowDoors=false")
+	}
+
+	optsOn := DefaultSearchOptions()
+	optsOn.AllowDoors = true
+	res, ok := planner.Plan(w, protocol.BlockPos{0, 64, 0}, protocol.BlockPos{2, 64, 0}, optsOn)
+	if !ok || !res.ReachedGoal {
+		t.Fatalf("expected path through BlockGate to succeed when AllowDoors=true, got ok=%v res=%+v", ok, res)
+	}
+}
+
+func TestPlan_ScaffoldBridgeAndPillar(t *testing.T) {
+	w := newMockWorld()
+	// 3-block air gap (too wide to jump) from x=0 to x=4, then goal 2 blocks up at (4, 66, 0)
+	w.set(0, 63, 0, BlockSolid)
+	w.set(4, 65, 0, BlockSolid)
+
+	planner := NewPlanner()
+	opts := DefaultSearchOptions()
+	opts.AllowScaffold = true
+
+	res, ok := planner.Plan(w, protocol.BlockPos{0, 64, 0}, protocol.BlockPos{4, 66, 0}, opts)
+	if !ok || !res.ReachedGoal {
+		t.Fatalf("expected scaffold bridge+pillar to reach (4,66,0), got ok=%v res=%+v", ok, res)
+	}
+	hasBridge := false
+	hasPillar := false
+	for _, m := range res.Moves {
+		if m.Type == MoveScaffoldBridge {
+			hasBridge = true
+		}
+		if m.Type == MovePillarUp {
+			hasPillar = true
+		}
+	}
+	if !hasBridge || !hasPillar {
+		t.Fatalf("expected both MoveScaffoldBridge and MovePillarUp, got %+v", res.Moves)
+	}
+}

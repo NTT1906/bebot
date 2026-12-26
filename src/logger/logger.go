@@ -1,7 +1,9 @@
 package logger
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +11,59 @@ import (
 	"sync/atomic"
 	"time"
 )
+
+// FormatWriter wraps an io.Writer to emit a "--- YYYY-MM-DD ---" separator line
+// on startup and whenever the calendar date changes, and strips the redundant
+// "bebot: " prefix from log lines.
+type FormatWriter struct {
+	mu       sync.Mutex
+	out      io.Writer
+	lastDate string
+	now      func() time.Time
+}
+
+// NewFormatWriter returns a FormatWriter writing to out.
+func NewFormatWriter(out io.Writer) *FormatWriter {
+	return &FormatWriter{
+		out: out,
+		now: time.Now,
+	}
+}
+
+// Write emits a date separator when the date changes and strips "bebot: ".
+func (w *FormatWriter) Write(p []byte) (int, error) {
+	today := w.now().Format("2006-01-02")
+	formatted := stripBebotPrefix(p)
+
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.lastDate != today {
+		sep := fmt.Sprintf("--- %s ---\n", today)
+		if _, err := io.WriteString(w.out, sep); err != nil {
+			return 0, err
+		}
+		w.lastDate = today
+	}
+	if _, err := w.out.Write(formatted); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+func stripBebotPrefix(p []byte) []byte {
+	// Strip leading "bebot: "
+	if bytes.HasPrefix(p, []byte("bebot: ")) {
+		return p[len("bebot: "):]
+	}
+	// Strip "bebot: " immediately following "HH:MM:SS " (9 bytes)
+	if len(p) >= 16 && p[2] == ':' && p[5] == ':' && p[8] == ' ' && bytes.HasPrefix(p[9:], []byte("bebot: ")) {
+		out := make([]byte, 0, len(p)-7)
+		out = append(out, p[:9]...)
+		out = append(out, p[16:]...)
+		return out
+	}
+	return p
+}
 
 // DailyLogger writes log output asynchronously to daily rotating files and purges logs older than 7 days.
 type DailyLogger struct {

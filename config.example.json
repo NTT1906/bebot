@@ -32,6 +32,7 @@
       "auto_load": true,
       "max_nodes": 5000,
       "timeout_ms": 50,
+      "continue_retry_ms": 1000,
       "allow_diagonals": false,
       "allow_drops": true,
       "allow_gap_jumps": true,
@@ -52,6 +53,19 @@
     },
     "mining": {
       "timeout_sec": 3.0
+    },
+    "drop_item_mode": "item_stack",
+    "rules": {
+      "auto_eat": false,
+      "auto_respawn": false,
+      "auto_death_back": false,
+      "auto_totem": false,
+      "auto_armor": false,
+      "auto_doors": false,
+      "auto_scaffold": false,
+      "auto_tool": false,
+      "durability_guard": false,
+      "durability_guard_threshold": 5
     }
   },
   "_comment_debug": "Packet-level debug logs (only active when running with -debug).",
@@ -59,7 +73,10 @@
     "dump": {
       "packet": {
         "text": false,
-        "sub_chunk_request": false
+        "sub_chunk_request": false,
+        "player_location": false,
+        "locator_bar": false,
+        "block_event": false
       }
     }
   }

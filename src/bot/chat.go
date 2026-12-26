@@ -310,7 +310,7 @@ func (b *Bot) handleWhisper(sender, message string) {
 	if message == "" {
 		return
 	}
-	fmt.Printf("[whisper - %s] <%s> %s\n", time.Now().Format("2006-01-02 15:04:05"), sender, message)
+	log.Printf("[whisper] <%s> %s\n", sender, message)
 	if !b.isSuperuser(sender) || !hasBotPrefix(message) {
 		return
 	}
@@ -346,7 +346,7 @@ func (b *Bot) handleChatPacket(p *packet.Chat) {
 	if b.isOwnEcho(sender, msg) {
 		return
 	}
-	fmt.Printf("[chat - %s] <%s> %s\n", time.Now().Format("2006-01-02 15:04:05"), cleanChatName(sender), msg)
+	log.Printf("[chat] <%s> %s\n", cleanChatName(sender), msg)
 	b.commandFromChat(sender, msg)
 }
 
@@ -388,7 +388,7 @@ func (b *Bot) handleTextPacket(p *packet.Text) {
 		if b.isOwnEcho(p.SourceName, p.Message) {
 			return
 		}
-		fmt.Printf("[chat - %s] <%s> %s\n", time.Now().Format("2006-01-02 15:04:05"), cleanChatName(p.SourceName), p.Message)
+		log.Printf("[chat] <%s> %s\n", cleanChatName(p.SourceName), p.Message)
 		b.commandFromChat(p.SourceName, p.Message)
 	case packet.TextTypeWhisper:
 		if strings.TrimSpace(p.SourceName) == "" {
@@ -417,7 +417,7 @@ func (b *Bot) handleTextPacket(p *packet.Text) {
 			return
 		}
 		if from, msg, ok := parseAngleBracketChat(p.Message); ok {
-			fmt.Printf("[chat - %s] <%s> %s\n", time.Now().Format("2006-01-02 15:04:05"), from, msg)
+			log.Printf("[chat] <%s> %s\n", from, msg)
 			b.commandFromChat(from, msg)
 		}
 	case packet.TextTypeTranslation, packet.TextTypeTip, packet.TextTypePopup:
@@ -426,7 +426,7 @@ func (b *Bot) handleTextPacket(p *packet.Text) {
 			return
 		}
 		if (strings.Contains(p.Message, "chat.type.text") || strings.Contains(p.Message, "chat.type.announcement")) && len(p.Parameters) >= 2 {
-			fmt.Printf("[chat - %s] <%s> %s\n", time.Now().Format("2006-01-02 15:04:05"), cleanChatName(p.Parameters[0]), p.Parameters[1])
+			log.Printf("[chat] <%s> %s\n", cleanChatName(p.Parameters[0]), p.Parameters[1])
 			b.commandFromChat(p.Parameters[0], p.Parameters[1])
 			return
 		}
@@ -590,6 +590,8 @@ func (b *Bot) followCmd(args []string) {
 			b.mode = modeIdle
 			b.followTarget = ""
 			b.mimicTarget = ""
+			b.followOffsetX = 0
+			b.followOffsetZ = 0
 			b.reply("Stopped following.")
 			return
 		}
@@ -626,10 +628,62 @@ func (b *Bot) followCmd(args []string) {
 	if displayName == "" {
 		displayName = targetName
 	}
+	var offX, offZ float32
+	if len(args) >= 2 {
+		switch strings.ToLower(args[1]) {
+		case "left":
+			dist := float32(2)
+			if len(args) >= 3 {
+				if d, err := strconv.ParseFloat(args[2], 32); err == nil {
+					dist = float32(d)
+				}
+			}
+			offX = -dist
+		case "right":
+			dist := float32(2)
+			if len(args) >= 3 {
+				if d, err := strconv.ParseFloat(args[2], 32); err == nil {
+					dist = float32(d)
+				}
+			}
+			offX = dist
+		case "front":
+			dist := float32(2)
+			if len(args) >= 3 {
+				if d, err := strconv.ParseFloat(args[2], 32); err == nil {
+					dist = float32(d)
+				}
+			}
+			offZ = dist
+		case "back":
+			dist := float32(2)
+			if len(args) >= 3 {
+				if d, err := strconv.ParseFloat(args[2], 32); err == nil {
+					dist = float32(d)
+				}
+			}
+			offZ = -dist
+		default:
+			if len(args) >= 3 {
+				if dx, err1 := strconv.ParseFloat(args[1], 32); err1 == nil {
+					if dz, err2 := strconv.ParseFloat(args[2], 32); err2 == nil {
+						offX = float32(dx)
+						offZ = float32(dz)
+					}
+				}
+			}
+		}
+	}
+	b.followOffsetX = offX
+	b.followOffsetZ = offZ
 	b.followTarget = displayName
 	b.mimicTarget = displayName
 	b.mode = modeFollowing
-	b.reply("Following " + displayName + "…")
+	if offX != 0 || offZ != 0 {
+		b.reply(fmt.Sprintf("Following %s (offset %.1f, %.1f)…", displayName, offX, offZ))
+	} else {
+		b.reply("Following " + displayName + "…")
+	}
 }
 
 func (b *Bot) reply(message string) {
@@ -695,6 +749,16 @@ func (b *Bot) commandInternal(line string, bypassFocus bool) {
 		b.unfocusCmd()
 	case "run-as", "runas", "as":
 		b.runAsCmd(p[1:])
+	case "all":
+		if len(p) < 2 {
+			b.reply("Usage: all <command...>")
+			return
+		}
+		b.commandInternal(strings.Join(p[1:], " "), true)
+	case "find", "scan", "locate":
+		b.findCmd(p[1:])
+	case "trigger", "triggers", "on":
+		b.triggerCmd(p[1:])
 	case "say":
 		if len(p) < 2 {
 			b.reply("Usage: say <message>")
@@ -709,6 +773,10 @@ func (b *Bot) commandInternal(line string, bypassFocus bool) {
 		b.runCommand(strings.Join(p[1:], " "))
 	case "config", "cfg":
 		b.configCmd(p[1:])
+	case "rule", "rules":
+		b.ruleCmd(p[1:])
+	case "respawn":
+		b.manualRespawnCmd()
 	case "stopkill":
 		b.mu.Lock()
 		b.killTarget = ""
@@ -763,6 +831,10 @@ func (b *Bot) commandInternal(line string, bypassFocus bool) {
 		if state == "on" {
 			b.useItemInHand()
 		}
+	case "eat":
+		b.eatCmd(p[1:])
+	case "stopeat":
+		b.stopEatCmd()
 	case "follow":
 		b.followCmd(p[1:])
 	case "mimic":
@@ -1113,13 +1185,8 @@ func (b *Bot) commandInternal(line string, bypassFocus bool) {
 		} else {
 			b.reply("Drop loop was not running.")
 		}
-	case "dropall", "dropall2", "dropall3":
-		method := DropMethodFirstPerson
-		if strings.EqualFold(p[0], "dropall2") {
-			method = DropMethodCursor
-		} else if strings.EqualFold(p[0], "dropall3") {
-			method = DropMethodDirectStack
-		}
+	case "dropall":
+		method := b.dropMethodFromConfig()
 		random := false
 		each := false
 		for _, arg := range p[1:] {
@@ -1135,6 +1202,7 @@ func (b *Bot) commandInternal(line string, bypassFocus bool) {
 			}
 		}
 		b.dropSlots(0, len(b.inventory), 0, method, random, each)
+		b.dropEquipSlots(method, random)
 	case "inv", "inventory", "myinv", "items":
 		if len(p) >= 2 && (strings.EqualFold(p[1], "sort") || strings.EqualFold(p[1], "compact")) {
 			b.sortInventoryCmd(p)
@@ -1157,15 +1225,10 @@ func (b *Bot) commandInternal(line string, bypassFocus bool) {
 		b.closeContainerCmd(p)
 	case "bundletest":
 		b.bundleTestCmd(p)
-	case "drop", "drop2", "drop3":
-		method := DropMethodFirstPerson
-		if strings.EqualFold(p[0], "drop2") {
-			method = DropMethodCursor
-		} else if strings.EqualFold(p[0], "drop3") {
-			method = DropMethodDirectStack
-		}
+	case "drop":
+		method := b.dropMethodFromConfig()
 		if len(p) < 2 || len(p) > 4 {
-			b.reply("Usage: drop <slot> [amount] [random: true|false] (or drop2 for cursor, drop3 for stack request)")
+			b.reply("Usage: drop <slot> [amount] [random: true|false]")
 			return
 		}
 		slot, err := strconv.Atoi(p[1])
@@ -1253,7 +1316,10 @@ func (b *Bot) commandInternal(line string, bypassFocus bool) {
 		b.lookAtPos = nil
 		b.velocityY = 0
 		b.spinActive = false
+		b.eating = false
+		b.eatTicks = 0
 		b.mu.Lock()
+		b.stopPatrolLocked()
 		b.jumpIntervalTicks = 0
 		b.jumpTicks = 0
 		b.mu.Unlock()
@@ -1270,7 +1336,14 @@ func (b *Bot) commandInternal(line string, bypassFocus bool) {
 		b.waypointCmd(p[1:])
 	case "goto", "pathfind":
 		b.gotoCmd(p[1:])
+	case "patrol":
+		b.patrolCmd(p[1:])
+	case "stash":
+		b.stashCmd(p[1:])
 	case "stoppath", "cancelpath":
+		b.mu.Lock()
+		b.stopPatrolLocked()
+		b.mu.Unlock()
 		b.stopPathCmd()
 	case "map", "feetmap":
 		b.mu.Lock()

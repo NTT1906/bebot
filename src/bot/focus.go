@@ -47,6 +47,10 @@ func (b *Bot) focusCmd(args []string) {
 	}
 
 	target := strings.Join(args, " ")
+	if strings.EqualFold(target, "all") || target == "*" {
+		b.unfocusCmd()
+		return
+	}
 	b.mu.Lock()
 	match := b.matchesIdentifier(target)
 	b.focusActive = true
@@ -97,7 +101,7 @@ func (b *Bot) shouldIgnoreCommandDueToFocus(cmdName string) bool {
 	}
 	// When not focused, only allow "focus", "unfocus", "run-as", "runas", "as" so targeted commands can be processed.
 	switch cmdName {
-	case "focus", "unfocus", "run-as", "runas", "as":
+	case "focus", "unfocus", "run-as", "runas", "as", "all":
 		return false
 	}
 	return true
@@ -118,7 +122,7 @@ func (b *Bot) runAsCmd(args []string) {
 	}
 
 	target := args[0]
-	if !b.matchesIdentifier(target) {
+	if !strings.EqualFold(target, "all") && target != "*" && !b.matchesIdentifier(target) {
 		return
 	}
 

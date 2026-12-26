@@ -29,6 +29,7 @@ chunk-load = false                # Load chunk cache automatically on join
 auto-load = true                  # Auto-load missing palette/chunks on goto
 max-nodes = 5000                  # Max A* nodes per segment
 timeout-ms = 50                   # Max A* search time per plan (ms)
+continue-retry-ms = 1000          # Base retry interval (ms) for goto ... true when stuck
 allow-diagonals = false           # Allow diagonal movement
 allow-drops = true                # Allow 1-3 block ledge drops
 allow-gap-jumps = true            # Allow 1-block gaps (2-block gaps require hunger > 6)
@@ -50,6 +51,18 @@ vertical = 1.2
 [behaviour.mining]
 timeout_sec = 3.0
 
+[behaviour.rules]
+auto-eat = false
+auto-respawn = false
+auto-death-back = false
+auto-totem = false
+auto-armor = false
+auto-doors = false
+auto-scaffold = false
+auto-tool = false
+durability-guard = false
+durability-guard-threshold = 5
+
 # Fallback skin config used only when skin-file (data/skin.json) does not exist yet.
 [skin]
 type = "slim"                     # "slim", "normal"/"wide", or "pack"/"custom"
@@ -61,3 +74,6 @@ override-appearance = true
 [debug.dump.packet]
 text = false
 sub-chunk-request = false
+player-location = false
+locator-bar = false
+block-event = false

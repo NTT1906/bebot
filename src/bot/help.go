@@ -11,7 +11,8 @@ var commandHelpDocs = map[string]string{
 Description: Autonomous 3D pathfinding to coordinates or a player, navigating around obstacles, climbing steps, and avoiding hazards.
 Requires the block palette and chunk data: run 'palette load' and 'chunk load' if either is reported as unloaded.
 Aliases: pathfind
-Syntax: goto <x y z> | goto <player> | goto stop
+Syntax: goto <x y z|player|here> [true|false] | goto stop
+Note: 'goto here' uses the sender's position (fails if outside render distance). Pass 'true' to enable continue mode (retries if stuck, and follows player if they move).
 Examples:
   bebot goto 250 64 -220
   bebot goto Steve
@@ -216,16 +217,12 @@ Examples:
   bebot hotbar 4`,
 
 	"dropall": `§6=== Help: dropall ===§r
-Description: Drops all items from inventory. Defaults to dumping everything at once, or 1-by-1 if 'each' is specified.
-Variants:
-  dropall - via PlayerActionDropItem
-  dropall2 - via container cursor slot
-  dropall3 - via ItemStackRequest network action
-Syntax: dropall[2|3] [all|each] [random:true|false]
+Description: Drops all items from inventory (uses behaviour.drop_item_mode: item_stack or legacy). Defaults to dumping everything at once, or 1-by-1 if 'each' is specified.
+Syntax: dropall [all|each] [random:true|false]
 Examples:
   bebot dropall (dumps full inventory at once)
   bebot dropall each (drops 1 slot per tick)
-  bebot dropall2 random (cursor drop with random angles)`,
+  bebot dropall random (drops with random angles)`,
 
 	"droploop": `§6=== Help: droploop ===§r
 Description: Continuously drops the full inventory every 20 ticks (1s) at eye direction or random direction.
@@ -245,13 +242,12 @@ Example:
   bebot stopdroploop`,
 
 	"drop": `§6=== Help: drop ===§r
-Description: Drops items from a specific inventory slot.
-Variants: drop (player action), drop2 (cursor), drop3 (stack request)
-Syntax: drop[2|3] <slot> [count] [random:true|false]
+Description: Drops items from a specific inventory slot (uses behaviour.drop_item_mode: item_stack or legacy).
+Syntax: drop <slot> [count] [random:true|false]
 Examples:
   bebot drop 0 (drops 1 item from slot 0)
   bebot drop 0 64 (drops full stack from slot 0)
-  bebot drop2 5 32 random`,
+  bebot drop 5 32 random`,
 
 	"sort-inv": `§6=== Help: sort-inv ===§r
 Description: Consolidates and merges partial stacks, grouping identical items into lowest slots starting from slot 0.
@@ -365,6 +361,44 @@ Examples:
   bebot cmd w @a hi
   bebot cmd /time set day`,
 
+	"find": `§6=== Help: find ===§r
+Usage: find <block_name> [radius] [goto]
+Aliases: scan, locate
+Description: Scans loaded ChunkCache + BlockRegistry around the bot for matching blocks and optionally pathfinds to the nearest one.`,
+	"trigger": `§6=== Help: trigger ===§r
+Usage: trigger add <join|lowhealth|playernear|interval <sec>> <cmd> | trigger list | trigger remove <id> | trigger clear
+Aliases: triggers, on
+Example:
+  !b trigger add join say Hello!
+  !b on interval 60 status`,
+	"all": `§6=== Help: all ===§r
+Usage: all <command...>
+Description: Runs a command on all bots even if focus mode is active (same as 'run-as all <cmd>').`,
+	"patrol": `§6=== Help: patrol ===§r
+Usage: patrol <wp1> <wp2> ... [loop] | patrol stop | patrol status
+Description: Cycles between saved waypoints automatically using 3D pathfinding.`,
+	"stash": `§6=== Help: stash ===§r
+Usage: stash <x y z | waypoint> | stash set <x y z | wp> | stash auto [on|off] | stash keep|deposit <set|add|remove|clear|reset|list> <rules>
+Keywords: block, item, armor, tool, food, totem, shield, <minecraft:id>
+Example:
+  !b stash keep {minecraft:grass,item}
+  !b stash deposit block,minecraft:rotten_flesh`,
+	"rule": `§6=== Help: rule ===§r
+Usage: rule [list | get <name> | set <name> <true|false|~>]
+Aliases: rules
+Rules:
+  auto-eat         - automatically eat food when hunger < 18
+  auto-respawn     - automatically respawn on death (saves 'death' waypoint)
+  auto-death-back  - pathfind back to 'death' waypoint after auto-respawn
+  auto-totem       - keep a Totem of Undying equipped in offhand
+  auto-armor       - auto-equip best armor from inventory
+  auto-doors       - open wooden doors/fence gates along goto paths
+  auto-scaffold    - bridge gaps & pillar up with hotbar blocks in goto
+  auto-tool        - pick best matching tool when mining/breaking
+  durability-guard - swap off tools at <= threshold durability before breaking
+Example:
+  !b rule set auto-respawn true
+  bebot rule list`,
 	"config": `§6=== Help: config / cfg ===§r
 Description: Gets, sets (in memory), lists, or saves runtime configuration values.
 Aliases: cfg
@@ -537,13 +571,9 @@ var aliasMapping = map[string]string{
 	"wake":            "wakeup",
 	"unsleep":         "wakeup",
 	"slot":            "hotbar",
-	"dropall2":        "dropall",
-	"dropall3":        "dropall",
 	"loopdrop":        "droploop",
 	"stopdrop":        "stopdroploop",
 	"stoploopdrop":    "stopdroploop",
-	"drop2":           "drop",
-	"drop3":           "drop",
 	"sort":            "sort-inv",
 	"sortinv":         "sort-inv",
 	"sort-inventory":  "sort-inv",
@@ -581,7 +611,7 @@ func (b *Bot) helpCmd(p []string) {
 		{
 			"§6--- Bebot Help [1/4: Movement & Camera] ---§r",
 			"§7Prefix: 'bebot <cmd>' or '!b <cmd>' (e.g. '!b say hi')§r",
-			"goto <x y z|player> - 3D pathfind around obstacles",
+			"goto <x y z|player|here> [true] - 3D pathfind around obstacles",
 			"stoppath - stop active 3D pathfinding",
 			"move <x y z> - straight-line move to coordinates",
 			"follow <player> - follow a player",
@@ -598,6 +628,7 @@ func (b *Bot) helpCmd(p []string) {
 			"coords - show bot coordinates",
 			"status - show health, hunger, speed, mode & cache status",
 			"waypoint help - waypoint add/remove/list",
+			"patrol <wp1> <wp2> ... [loop] - cycle between waypoints",
 			"rejoin / reconnect - reconnect to server",
 			"§7(Type 'help 2' for Mining & Beds, or 'help <cmd>')§r",
 		},
@@ -617,7 +648,6 @@ func (b *Bot) helpCmd(p []string) {
 			"§6--- Bebot Help [3/4: Inventory & Items] ---§r",
 			"hotbar <0-9> - select hotbar slot",
 			"dropall [all|each] [random] - drop full inventory",
-			"dropall2 / dropall3 [all|each] - cursor/stack request drop",
 			"droploop [random] [ticks] - continuous drop loop",
 			"stopdroploop - stop drop loop",
 			"drop <slot> [amount] [random] - drop from specific slot",
@@ -626,16 +656,22 @@ func (b *Bot) helpCmd(p []string) {
 			"open <x y z> / close - open/close container",
 			"loot <x y z> / take <x y z> <slot> - loot items from container",
 			"container <x y z> - inspect container items",
+			"find <block> [radius] [goto] - scan chunks for blocks",
+			"stash <x y z|wp> / stash auto [on|off] - deposit items to chest",
 			"§7(Type 'help 4' for Combat & Utility, or 'help <cmd>')§r",
 		},
 		{
 			"§6--- Bebot Help [4/4: Combat & Utility] ---§r",
 			"focus / unfocus - target commands to a specific bot",
 			"run-as <bot> <cmd> - run command as specific bot",
+			"all <cmd> - run command on all bots (even when focused)",
+			"trigger <add|list|remove|clear> - event & timer triggers",
 			"players / list / nearby / radar - list/track online players",
 			"say <message> - send a chat message",
 			"cmd <command> - run a Minecraft slash command",
 			"config / cfg <key> [value] - get, set, or list config",
+			"rule [list|set <name> <bool>] - view or toggle survival rules",
+			"respawn - send manual respawn request",
 			"payback [on|off] - fight back when attacked",
 			"autofish [on|off] - toggle auto-fishing",
 			"kill <target> <cps> / stopkill - attack a player",

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"bebot/src/config"
+
 	"github.com/go-gl/mathgl/mgl32"
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
@@ -18,6 +20,14 @@ import (
 )
 
 func (b *Bot) selectHotbar(slot byte) {
+	b.selectHotbarInternal(slot, false)
+}
+
+func (b *Bot) selectHotbarQuiet(slot byte) {
+	b.selectHotbarInternal(slot, true)
+}
+
+func (b *Bot) selectHotbarInternal(slot byte, quiet bool) {
 	b.mu.Lock()
 	c := b.conn
 	entityID := b.entityID
@@ -29,7 +39,9 @@ func (b *Bot) selectHotbar(slot byte) {
 	b.heldItem = item
 	b.mu.Unlock()
 	if c == nil {
-		b.reply("Cannot change hotbar: bot is not connected.")
+		if !quiet {
+			b.reply("Cannot change hotbar: bot is not connected.")
+		}
 		return
 	}
 	if err := c.WritePacket(&packet.MobEquipment{
@@ -39,11 +51,15 @@ func (b *Bot) selectHotbar(slot byte) {
 		HotBarSlot:      slot,
 		WindowID:        0,
 	}); err != nil {
-		b.reply("Hotbar selection failed: " + ExplainError(err))
+		if !quiet {
+			b.reply("Hotbar selection failed: " + ExplainError(err))
+		}
 		return
 	}
 	_ = c.Flush()
-	b.reply(fmt.Sprintf("Selected hotbar slot %d.", slot))
+	if !quiet {
+		b.reply(fmt.Sprintf("Selected hotbar slot %d.", slot))
+	}
 }
 
 type slotCandidate struct {
@@ -136,16 +152,40 @@ func (b *Bot) openInventory(c *minecraft.Conn) (byte, bool) {
 		b.mu.Unlock()
 		return wID, false
 	}
+	entityID := b.entityID
 	b.containerActive = false
-	b.containerWindowID = protocol.WindowIDInventory
+	b.containerWindowID = 0
+	openCh := b.containerOpen
 	b.mu.Unlock()
+
+	if openCh != nil {
+		select {
+		case <-openCh:
+		default:
+		}
+	}
 
 	_ = c.WritePacket(&packet.Interact{
 		ActionType:            packet.InteractActionOpenInventory,
-		TargetEntityRuntimeID: 0,
+		TargetEntityRuntimeID: entityID,
 	})
 	_ = c.Flush()
-	time.Sleep(50 * time.Millisecond)
+
+	if openCh != nil {
+		select {
+		case <-openCh:
+			b.mu.Lock()
+			wID := b.containerWindowID
+			active := b.containerActive
+			b.mu.Unlock()
+			if active && wID != 0 {
+				return wID, true
+			}
+		case <-time.After(500 * time.Millisecond):
+		}
+	} else {
+		time.Sleep(50 * time.Millisecond)
+	}
 	return protocol.WindowIDInventory, true
 }
 
@@ -312,6 +352,16 @@ func (b *Bot) transferCmd(p []string) {
 		return
 	}
 	b.reply(fmt.Sprintf("%s %d item(s) from slot %d to slot %d.", verb, srcItem.Stack.Count, slotA, slotB))
+}
+
+func (b *Bot) dropMethodFromConfig() int {
+	b.mu.Lock()
+	mode := config.DropItemMode(b.cfg)
+	b.mu.Unlock()
+	if mode == "legacy" {
+		return DropMethodFirstPerson
+	}
+	return DropMethodDirectStack
 }
 
 func (b *Bot) dropSlots(start, count, requested, method int, random, each bool) {
@@ -798,16 +848,19 @@ func (b *Bot) sendHeldItem(c *minecraft.Conn) {
 func (b *Bot) interactBed(pos protocol.BlockPos) {
 	b.mu.Lock()
 	c := b.conn
-	entityID := b.entityID
 	if c == nil {
 		b.mu.Unlock()
 		b.reply("Cannot sleep: not connected.")
 		return
 	}
-	botPos := b.pos
 	hotbarSlot := b.hotbarSlot
 	heldItem := b.heldItem
 	curRuntimeID := b.blockRuntimeIDs[pos]
+	if curRuntimeID == 0 && b.chunkCache != nil && b.chunkCache.IsEnabled() {
+		if rid, ok := b.chunkCache.BlockAt(pos); ok && rid != 0 {
+			curRuntimeID = rid
+		}
+	}
 	b.mu.Unlock()
 
 	centerPos := mgl32.Vec3{float32(pos.X()) + 0.5, float32(pos.Y()) + 0.5, float32(pos.Z()) + 0.5}
@@ -820,7 +873,8 @@ func (b *Bot) interactBed(pos protocol.BlockPos) {
 	}
 
 	face := int32(1) // Top face (UP) is standard for beds
-	clickPos := faceClickPosition(face)
+	// Bed hitbox height is 9/16 (0.5625); clicking at y=1.0 misses the bed surface on Bedrock.
+	clickPos := mgl32.Vec3{0.5, 0.5625, 0.5}
 	targetPos := mgl32.Vec3{
 		float32(pos.X()) + clickPos.X(),
 		float32(pos.Y()) + clickPos.Y(),
@@ -840,6 +894,19 @@ func (b *Bot) interactBed(pos protocol.BlockPos) {
 	}
 	pitch := float32(-math.Atan2(dy, horizontal) * 180 / math.Pi)
 
+	txData := protocol.UseItemTransactionData{
+		ActionType:       protocol.UseItemActionClickBlock,
+		TriggerType:      protocol.TriggerTypePlayerInput,
+		BlockPosition:    pos,
+		BlockFace:        face,
+		HotBarSlot:       int32(hotbarSlot),
+		HeldItem:         heldItem,
+		Position:         eyePos,
+		ClickedPosition:  clickPos,
+		BlockRuntimeID:   curRuntimeID,
+		ClientPrediction: protocol.ClientPredictionSuccess,
+	}
+
 	b.mu.Lock()
 	b.facingYaw = yaw
 	b.facingPitch = pitch
@@ -847,49 +914,15 @@ func (b *Bot) interactBed(pos protocol.BlockPos) {
 	b.idlePitch = pitch
 	b.spawnPos = pos
 	b.isSleeping = true
+	// Queue inside the active PlayerAuthInput tick (official Bedrock server-auth flow).
+	b.placePending = &txData
+	b.placePendingSwing = true
 	b.mu.Unlock()
 
-	// Wait 100ms for moveTick to transmit updated facing yaw and pitch to the server
-	time.Sleep(100 * time.Millisecond)
+	// Wait 80ms (1-2 ticks) for moveTick to transmit PlayerAuthInput with ItemInteractionData
+	time.Sleep(80 * time.Millisecond)
 
-	b.mu.Lock()
-	botPos = b.pos
-	hotbarSlot = b.hotbarSlot
-	heldItem = b.heldItem
-	if rid, ok := b.blockRuntimeIDs[pos]; ok {
-		curRuntimeID = rid
-	}
-	b.mu.Unlock()
-
-	b.markPacketSent(fmt.Sprintf("InventoryTransaction (UseItemActionClickBlock bed pos=%v face=%d runtimeID=%d)", pos, face, curRuntimeID))
-	_ = c.WritePacket(&packet.InventoryTransaction{
-		TransactionData: &protocol.UseItemTransactionData{
-			ActionType:       protocol.UseItemActionClickBlock,
-			TriggerType:      protocol.TriggerTypePlayerInput,
-			BlockPosition:    pos,
-			BlockFace:        face,
-			HotBarSlot:       int32(hotbarSlot),
-			HeldItem:         heldItem,
-			Position:         botPos,
-			ClickedPosition:  clickPos,
-			BlockRuntimeID:   curRuntimeID,
-			ClientPrediction: protocol.ClientPredictionSuccess,
-		},
-	})
-	_ = c.WritePacket(&packet.Animate{
-		ActionType:      packet.AnimateActionSwingArm,
-		EntityRuntimeID: entityID,
-	})
-	_ = c.WritePacket(&packet.PlayerAction{
-		EntityRuntimeID: entityID,
-		ActionType:      protocol.PlayerActionStartSleeping,
-		BlockPosition:   pos,
-		ResultPosition:  pos,
-		BlockFace:       face,
-	})
-	_ = c.Flush()
-
-	log.Printf("bebot: interacted with bed at %v (dist=%.2f, runtimeID=%d)\n", pos, dist, curRuntimeID)
+	log.Printf("bebot: interacted with bed via PlayerAuthInput at %v (dist=%.2f, runtimeID=%d)\n", pos, dist, curRuntimeID)
 	b.reply(fmt.Sprintf("Interacted with bed at (%d, %d, %d). Send 'wakeup' to leave bed.", pos.X(), pos.Y(), pos.Z()))
 }
 
@@ -987,7 +1020,6 @@ func horizontalBlockFace(eyePos mgl32.Vec3, blockPos protocol.BlockPos) int32 {
 
 func (b *Bot) openBlockContainer(c *minecraft.Conn, pos protocol.BlockPos) (byte, error) {
 	b.mu.Lock()
-	botPos := b.pos
 	hotbarSlot := b.hotbarSlot
 	heldItem := b.heldItem
 	entityID := b.entityID
@@ -1060,7 +1092,7 @@ Drained:
 	time.Sleep(100 * time.Millisecond)
 
 	b.mu.Lock()
-	botPos = b.pos
+	botPos := b.pos
 	hotbarSlot = b.hotbarSlot
 	heldItem = b.heldItem
 	b.mu.Unlock()
@@ -1730,6 +1762,128 @@ func (b *Bot) dropAllNow(random bool, verbose bool) int {
 		log.Printf("bebot: droploop dropped items from %d slot(s) (random=%v)\n", len(droppedSlots), random)
 	}
 	return len(droppedSlots)
+}
+
+// dropEquipSlots drops any equipped armor (WindowIDArmour 0..3) and offhand (WindowIDOffHand 0).
+func (b *Bot) dropEquipSlots(method int, random bool) {
+	b.invMu.Lock()
+	defer b.invMu.Unlock()
+
+	b.mu.Lock()
+	c := b.conn
+	armor := b.armor
+	offhand := b.offhand
+	b.mu.Unlock()
+	if c == nil {
+		return
+	}
+
+	type equipDrop struct {
+		windowID  int8
+		container byte
+		slot      byte
+		item      protocol.ItemInstance
+	}
+	var targets []equipDrop
+	for i := 0; i < 4; i++ {
+		if armor[i].Stack.Count > 0 {
+			targets = append(targets, equipDrop{
+				windowID:  int8(protocol.WindowIDArmour),
+				container: protocol.ContainerArmor,
+				slot:      byte(i),
+				item:      armor[i],
+			})
+		}
+	}
+	if offhand.Stack.Count > 0 {
+		targets = append(targets, equipDrop{
+			windowID:  int8(protocol.WindowIDOffHand),
+			container: protocol.ContainerOffhand,
+			slot:      0,
+			item:      offhand,
+		})
+	}
+	if len(targets) == 0 {
+		return
+	}
+
+	sourceFlags := uint32(0)
+	if random {
+		sourceFlags = 1
+	}
+
+	if method == DropMethodDirectStack || method == DropMethodCursor {
+		wID, opened := b.openInventory(c)
+		if opened {
+			defer b.closeInventory(c, wID)
+		}
+	}
+
+	dropped := 0
+	for _, t := range targets {
+		ok := false
+		if method == DropMethodDirectStack || method == DropMethodCursor {
+			cnt := t.item.Stack.Count
+			if cnt > 255 {
+				cnt = 255
+			}
+			srcSlot := t.slot
+			if t.container == protocol.ContainerOffhand {
+				srcSlot = 1
+			}
+			dropAct := &protocol.DropStackRequestAction{
+				Count:    byte(cnt),
+				Source:   stackReqSlotInfo(t.container, srcSlot, t.item.StackNetworkID),
+				Randomly: random,
+			}
+			if reqOK, _ := b.sendItemStackRequest(c, []protocol.StackRequestAction{dropAct}); reqOK {
+				ok = true
+			} else if t.container == protocol.ContainerOffhand {
+				dropAct.Source = stackReqSlotInfo(t.container, 0, t.item.StackNetworkID)
+				if reqOK2, _ := b.sendItemStackRequest(c, []protocol.StackRequestAction{dropAct}); reqOK2 {
+					ok = true
+				}
+			}
+		}
+		if !ok {
+			tx := &packet.InventoryTransaction{
+				Actions: []protocol.InventoryAction{
+					{
+						SourceType:    protocol.InventoryActionSourceContainer,
+						WindowID:      protocol.Option(t.windowID),
+						InventorySlot: uint32(t.slot),
+						OldItem:       t.item,
+						NewItem:       protocol.ItemInstance{},
+					},
+					{
+						SourceType:    protocol.InventoryActionSourceWorld,
+						SourceFlags:   protocol.Option(sourceFlags),
+						InventorySlot: 0,
+						OldItem:       protocol.ItemInstance{},
+						NewItem:       t.item,
+					},
+				},
+				TransactionData: &protocol.NormalTransactionData{},
+			}
+			if err := c.WritePacket(tx); err == nil {
+				ok = true
+			}
+		}
+		if ok {
+			dropped++
+			b.mu.Lock()
+			if t.container == protocol.ContainerArmor && t.slot < 4 {
+				b.armor[t.slot] = protocol.ItemInstance{}
+			} else if t.container == protocol.ContainerOffhand {
+				b.offhand = protocol.ItemInstance{}
+			}
+			b.mu.Unlock()
+		}
+	}
+	if dropped > 0 {
+		_ = c.Flush()
+		b.reply(fmt.Sprintf("Dropped %d equipped armor/offhand item(s).", dropped))
+	}
 }
 
 // startDropLoop initiates a continuous inventory drop loop every `ticks` game ticks (default 20gt = 1s).

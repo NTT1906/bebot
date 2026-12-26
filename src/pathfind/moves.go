@@ -39,6 +39,10 @@ func isPassable(t BlockType) bool {
 	return t == BlockAir || t == BlockLiquidWater || t == BlockClimbable
 }
 
+func isPassableWithOpts(t BlockType, opts SearchOptions) bool {
+	return isPassable(t) || (opts.AllowDoors && t == BlockGate)
+}
+
 // isStandableSurface returns true if the block provides a solid ground surface.
 func isStandableSurface(t BlockType) bool {
 	return t == BlockSolid || t == BlockClimbable
@@ -50,12 +54,16 @@ func isStandableSurface(t BlockType) bool {
 //  3. If feet is in water or climbable (ladder, vine, scaffolding), player can hang/float/climb.
 //     If feet is in air, floor voxel (Y-1) must be a standable surface.
 func isStandingPosValid(w WorldView, pos protocol.BlockPos) bool {
+	return isStandingPosValidWithOpts(w, pos, SearchOptions{})
+}
+
+func isStandingPosValidWithOpts(w WorldView, pos protocol.BlockPos, opts SearchOptions) bool {
 	feet := w.GetBlockType(pos)
-	if !isPassable(feet) {
+	if !isPassableWithOpts(feet, opts) {
 		return false
 	}
 	head := w.GetBlockType(protocol.BlockPos{pos.X(), pos.Y() + 1, pos.Z()})
-	if !isPassable(head) {
+	if !isPassableWithOpts(head, opts) {
 		return false
 	}
 	if feet == BlockLiquidWater || feet == BlockClimbable {
@@ -140,10 +148,15 @@ func GetNeighbors(w WorldView, curr protocol.BlockPos, opts SearchOptions) []Mov
 		targetLevel := protocol.BlockPos{nx, currY, nz}
 
 		// A. Level Cardinal Walk (Y = 0)
-		if isStandingPosValid(w, targetLevel) {
+		if isStandingPosValidWithOpts(w, targetLevel, opts) {
 			cost := costs.WalkCardinal
-			if w.GetBlockType(targetLevel) == BlockLiquidWater {
+			feetBT := w.GetBlockType(targetLevel)
+			headBT := w.GetBlockType(protocol.BlockPos{nx, currY + 1, nz})
+			if feetBT == BlockLiquidWater {
 				cost += costs.WaterPenalty
+			}
+			if feetBT == BlockGate || headBT == BlockGate {
+				cost += 1.5
 			}
 			moves = append(moves, Move{
 				From: curr,
@@ -153,16 +166,10 @@ func GetNeighbors(w WorldView, curr protocol.BlockPos, opts SearchOptions) []Mov
 			})
 		} else {
 			// B. Step Up (+1 Y Jump)
-			// Target floor is at currY (one block above current floor).
-			// Clearance requirements:
-			// - Target feet (currY+1) must be passable
-			// - Target head (currY+2) must be passable
-			// - Target floor (currY) must be solid
-			// - Current headroom (currY+2 above current feet) must be passable so bot doesn't bump ceiling!
 			targetUp := protocol.BlockPos{nx, currY + 1, nz}
-			if isStandingPosValid(w, targetUp) {
+			if isStandingPosValidWithOpts(w, targetUp, opts) {
 				currentHeadroom := w.GetBlockType(protocol.BlockPos{currX, currY + 2, currZ})
-				if isPassable(currentHeadroom) {
+				if isPassableWithOpts(currentHeadroom, opts) {
 					moves = append(moves, Move{
 						From: curr,
 						To:   targetUp,
@@ -172,12 +179,27 @@ func GetNeighbors(w WorldView, curr protocol.BlockPos, opts SearchOptions) []Mov
 				}
 			}
 
+			// B2. Scaffold Bridge across air gap (when auto-scaffold rule is enabled)
+			if opts.AllowScaffold {
+				feetBT := w.GetBlockType(targetLevel)
+				headBT := w.GetBlockType(protocol.BlockPos{nx, currY + 1, nz})
+				floorBT := w.GetBlockType(protocol.BlockPos{nx, currY - 1, nz})
+				if isPassableWithOpts(feetBT, opts) && isPassableWithOpts(headBT, opts) && floorBT == BlockAir {
+					moves = append(moves, Move{
+						From: curr,
+						To:   targetLevel,
+						Type: MoveScaffoldBridge,
+						Cost: costs.WalkCardinal + 8.0,
+					})
+				}
+			}
+
 			// C. Drop Down (-1 to -3 Y)
 			// Stepping off the edge: target feet at currY must be passable air.
 			if opts.AllowDrops {
 				stepOffBlock := w.GetBlockType(targetLevel)
 				stepOffHead := w.GetBlockType(protocol.BlockPos{nx, currY + 1, nz})
-				if isPassable(stepOffBlock) && isPassable(stepOffHead) {
+				if isPassableWithOpts(stepOffBlock, opts) && isPassableWithOpts(stepOffHead, opts) {
 					// Check drop depths 1, 2, 3
 					for drop := int32(1); drop <= 3; drop++ {
 						dropPos := protocol.BlockPos{nx, currY - drop, nz}
@@ -214,6 +236,16 @@ func GetNeighbors(w WorldView, curr protocol.BlockPos, opts SearchOptions) []Mov
 				}
 			}
 		}
+	}
+
+	// D. Scaffold Pillar Up (+1 Y) when auto-scaffold is enabled
+	if opts.AllowScaffold && currFeet == BlockAir && isPassable(upHead) && isPassable(upFeet) {
+		moves = append(moves, Move{
+			From: curr,
+			To:   up,
+			Type: MovePillarUp,
+			Cost: costs.StepUp + 8.0,
+		})
 	}
 
 	// -------------------------------------------------------------------------

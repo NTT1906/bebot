@@ -262,6 +262,24 @@ func setConfigField(key string, fv reflect.Value, raw string) error {
 		}
 		fv.SetFloat(f)
 	case reflect.String:
+		normKey := strings.ToLower(strings.ReplaceAll(key, "-", "_"))
+		normKey = strings.ReplaceAll(normKey, "behavior.", "behaviour.")
+		if normKey == "behaviour.drop_item_mode" {
+			if config.IsDefaultKeyword(raw) {
+				fv.SetString("")
+				return nil
+			}
+			switch strings.ToLower(strings.TrimSpace(raw)) {
+			case "item_stack", "itemstack", "stack":
+				fv.SetString("item_stack")
+				return nil
+			case "legacy":
+				fv.SetString("legacy")
+				return nil
+			default:
+				return fmt.Errorf("expected item_stack, legacy, or ~, got %q", raw)
+			}
+		}
 		fv.SetString(raw)
 	default:
 		return fmt.Errorf("field type %s cannot be set directly", fv.Type())
@@ -285,6 +303,10 @@ func resetNumericDefault(key string, fv reflect.Value) error {
 			def = config.DefaultNearestPlayerScanTicks
 		case "behaviour.reconnect_base_delay_ms":
 			def = 5000
+		case "behaviour.rules.durability_guard_threshold":
+			def = config.DefaultDurabilityGuardThreshold
+		case "behaviour.pathfinding.continue_retry_ms":
+			def = config.DefaultPathfindingContinueRetryMs
 		}
 		fv.SetInt(def)
 		return nil
@@ -356,10 +378,34 @@ func defaultBoolValue(key string, cfg config.Config) (bool, bool) {
 		return config.PathfindingAllowGapJumpsOn(cfg), true
 	case "behaviour.pathfinding.silent_logs":
 		return config.PathfindingSilentLogsOn(cfg), true
+	case "behaviour.rules.auto_eat":
+		return config.RuleAutoEatOn(cfg), true
+	case "behaviour.rules.auto_respawn":
+		return config.RuleAutoRespawnOn(cfg), true
+	case "behaviour.rules.auto_death_back":
+		return config.RuleAutoDeathBackOn(cfg), true
+	case "behaviour.rules.auto_totem":
+		return config.RuleAutoTotemOn(cfg), true
+	case "behaviour.rules.auto_armor":
+		return config.RuleAutoArmorOn(cfg), true
+	case "behaviour.rules.auto_doors":
+		return config.RuleAutoDoorsOn(cfg), true
+	case "behaviour.rules.auto_scaffold":
+		return config.RuleAutoScaffoldOn(cfg), true
+	case "behaviour.rules.auto_tool":
+		return config.RuleAutoToolOn(cfg), true
+	case "behaviour.rules.durability_guard":
+		return config.RuleDurabilityGuardOn(cfg), true
 	case "debug.dump.packet.text":
 		return config.DebugDumpPacketTextOn(cfg), true
 	case "debug.dump.packet.sub_chunk_request":
 		return config.DebugDumpPacketSubChunkRequestOn(cfg), true
+	case "debug.dump.packet.player_location":
+		return config.DebugDumpPacketPlayerLocationOn(cfg), true
+	case "debug.dump.packet.locator_bar":
+		return config.DebugDumpPacketLocatorBarOn(cfg), true
+	case "debug.dump.packet.block_event":
+		return config.DebugDumpPacketBlockEventOn(cfg), true
 	default:
 		return false, false
 	}
@@ -377,6 +423,11 @@ func formatConfigValue(key string, fv reflect.Value, cfg config.Config) string {
 	}
 	switch fv.Kind() {
 	case reflect.String:
+		normKey := strings.ToLower(strings.ReplaceAll(key, "-", "_"))
+		normKey = strings.ReplaceAll(normKey, "behavior.", "behaviour.")
+		if normKey == "behaviour.drop_item_mode" && fv.String() == "" {
+			return fmt.Sprintf("<default: %q>", config.DefaultDropItemMode)
+		}
 		return fmt.Sprintf("%q", fv.String())
 	case reflect.Float32, reflect.Float64:
 		return strconv.FormatFloat(fv.Float(), 'f', -1, fv.Type().Bits())
