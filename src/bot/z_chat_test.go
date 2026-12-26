@@ -300,3 +300,16 @@ func TestPendingSayQueue(t *testing.T) {
 		t.Fatalf("expected empty queue")
 	}
 }
+
+func TestSplitReplyLine(t *testing.T) {
+	long := "[NoteFloor] Instruments: harp(0, under=any/dirt) x12 [3,5,6,7,8,10,11,12,14,15,17,18] | bass(1, under=wood/planks) x12 [0,3,4,5,6,7,8,10,11,12,13,15] | basedrum(2, under=stone) x2 [6,22] | snare(3, under=sand/gravel) x1 [6] | hat(4, under=glass) x4 [4,7,9,13] | guitar(5, under=wool) x11 [10,12,14,15,17,18,19,20,22,23,24] | flute(6, under=clay) x14 [0,3,5,6,7,8,10,11,12,14,15,17,18,19] | bell(7, under=gold_block) x8 [3,5,6,7,10,12,15,19] | pling(15, under=glowstone) x17 [0,2,3,5,6,7,8,10,11,12,13,14,15,17,19,20,22]"
+	chunks := splitReplyLine(long, 240)
+	if len(chunks) < 3 {
+		t.Fatalf("expected at least 3 chunks, got %d", len(chunks))
+	}
+	for i, c := range chunks {
+		if len(c) > 240 {
+			t.Fatalf("chunk %d exceeds 240 bytes (%d): %q", i, len(c), c)
+		}
+	}
+}

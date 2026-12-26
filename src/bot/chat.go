@@ -694,12 +694,16 @@ func (b *Bot) reply(message string) {
 		hook(message)
 	}
 
-	lines := strings.Split(message, "\n")
-	for i, rawLine := range lines {
+	rawLines := strings.Split(message, "\n")
+	var lines []string
+	for _, rawLine := range rawLines {
 		line := strings.TrimSpace(rawLine)
 		if line == "" {
 			continue
 		}
+		lines = append(lines, splitReplyLine(line, 240)...)
+	}
+	for i, line := range lines {
 		log.Println("bebot:", line)
 
 		b.mu.Lock()
@@ -717,6 +721,37 @@ func (b *Bot) reply(message string) {
 			time.Sleep(15 * time.Millisecond)
 		}
 	}
+}
+
+func splitReplyLine(line string, maxBytes int) []string {
+	if len(line) <= maxBytes || maxBytes <= 0 {
+		return []string{line}
+	}
+	var out []string
+	for len(line) > maxBytes {
+		cut := -1
+		for _, sep := range []string{" | ", ", ", " "} {
+			if idx := strings.LastIndex(line[:maxBytes+1], sep); idx > 0 {
+				cut = idx + len(sep)
+				if sep == " | " {
+					cut = idx
+				}
+				break
+			}
+		}
+		if cut <= 0 {
+			cut = maxBytes
+		}
+		chunk := strings.TrimSpace(strings.TrimPrefix(line[:cut], "|"))
+		if chunk != "" {
+			out = append(out, chunk)
+		}
+		line = strings.TrimSpace(strings.TrimPrefix(line[cut:], "|"))
+	}
+	if line != "" {
+		out = append(out, line)
+	}
+	return out
 }
 
 func (b *Bot) command(line string) {
@@ -1007,6 +1042,12 @@ func (b *Bot) commandInternal(line string, bypassFocus bool) {
 		b.wakeUp()
 	case "place", "placeblock":
 		b.placeCmd(p)
+	case "cage":
+		b.cageCmd(p[1:])
+	case "note", "noteblock":
+		b.noteCmd(p[1:])
+	case "notefloor":
+		b.noteFloorCmd(p[1:])
 	case "chunk":
 		b.chunkCmd(p[1:])
 	case "palette":

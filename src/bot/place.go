@@ -139,12 +139,18 @@ func blockPosOffset(pos protocol.BlockPos, face int32) protocol.BlockPos {
 
 // placeBlockAt executes the block placement logic.
 func (b *Bot) placeBlockAt(targetPos protocol.BlockPos) {
+	b.placeBlockInternal(targetPos, false)
+}
+
+func (b *Bot) placeBlockInternal(targetPos protocol.BlockPos, quiet bool) bool {
 	b.mu.Lock()
 	c := b.conn
 	if c == nil {
 		b.mu.Unlock()
-		b.reply("Cannot place block: bot is not connected.")
-		return
+		if !quiet {
+			b.reply("Cannot place block: bot is not connected.")
+		}
+		return false
 	}
 
 	held := b.heldItem
@@ -158,15 +164,19 @@ func (b *Bot) placeBlockAt(targetPos protocol.BlockPos) {
 	// 1. Verify bot is holding an item
 	if held.Stack.Count == 0 {
 		b.mu.Unlock()
-		b.reply("Cannot place: not holding any item.")
-		return
+		if !quiet {
+			b.reply("Cannot place: not holding any item.")
+		}
+		return false
 	}
 
 	// 2. Verify held item is placeable
 	if !isPlaceableBlockItem(name, held) {
 		b.mu.Unlock()
-		b.reply(fmt.Sprintf("Cannot place: %s is not a placeable block.", cleanName))
-		return
+		if !quiet {
+			b.reply(fmt.Sprintf("Cannot place: %s is not a placeable block.", cleanName))
+		}
+		return false
 	}
 
 	// 3. Verify reach distance (Vanilla reach: 5.0 blocks in survival, 6.5 in creative)
@@ -184,9 +194,11 @@ func (b *Bot) placeBlockAt(targetPos protocol.BlockPos) {
 	}
 	if dist > maxReach+1.0 {
 		b.mu.Unlock()
-		b.reply(fmt.Sprintf("Target (%d, %d, %d) is too far away (distance: %.1f, reach: %.1f).",
-			targetPos.X(), targetPos.Y(), targetPos.Z(), dist, maxReach))
-		return
+		if !quiet {
+			b.reply(fmt.Sprintf("Target (%d, %d, %d) is too far away (distance: %.1f, reach: %.1f).",
+				targetPos.X(), targetPos.Y(), targetPos.Z(), dist, maxReach))
+		}
+		return false
 	}
 
 	// 4. Check if target block position is already occupied
@@ -203,9 +215,11 @@ func (b *Bot) placeBlockAt(targetPos protocol.BlockPos) {
 		isAir := targetRID == 0 || (b.mineAirRuntimeIDs != nil && b.mineAirRuntimeIDs[targetRID])
 		if !isAir {
 			b.mu.Unlock()
-			b.reply(fmt.Sprintf("Cannot place: (%d, %d, %d) is already occupied by a solid block.",
-				targetPos.X(), targetPos.Y(), targetPos.Z()))
-			return
+			if !quiet {
+				b.reply(fmt.Sprintf("Cannot place: (%d, %d, %d) is already occupied by a solid block.",
+					targetPos.X(), targetPos.Y(), targetPos.Z()))
+			}
+			return false
 		}
 	}
 
@@ -215,9 +229,10 @@ func (b *Bot) placeBlockAt(targetPos protocol.BlockPos) {
 	targetMax := mgl32.Vec3{float32(targetPos.X()) + 1.0, float32(targetPos.Y()) + 1.0, float32(targetPos.Z()) + 1.0}
 
 	isBoxIntersect := func(pos mgl32.Vec3) bool {
-		// Player's feet are at pos.X, pos.Y, pos.Z
-		pMin := mgl32.Vec3{pos.X() - 0.3, pos.Y(), pos.Z() - 0.3}
-		pMax := mgl32.Vec3{pos.X() + 0.3, pos.Y() + 1.8, pos.Z() + 0.3}
+		// In Bedrock, player/entity Position is eye height (feet + ~1.62).
+		feetY := pos.Y() - botEyeOffset(pos)
+		pMin := mgl32.Vec3{pos.X() - 0.3, feetY, pos.Z() - 0.3}
+		pMax := mgl32.Vec3{pos.X() + 0.3, feetY + 1.8, pos.Z() + 0.3}
 
 		return pMin.X() < targetMax.X() && pMax.X() > targetMin.X() &&
 			pMin.Y() < targetMax.Y() && pMax.Y() > targetMin.Y() &&
@@ -227,18 +242,22 @@ func (b *Bot) placeBlockAt(targetPos protocol.BlockPos) {
 	// Check own bot
 	if isBoxIntersect(b.pos) {
 		b.mu.Unlock()
-		b.reply(fmt.Sprintf("Cannot place: bot is standing inside (%d, %d, %d).",
-			targetPos.X(), targetPos.Y(), targetPos.Z()))
-		return
+		if !quiet {
+			b.reply(fmt.Sprintf("Cannot place: bot is standing inside (%d, %d, %d).",
+				targetPos.X(), targetPos.Y(), targetPos.Z()))
+		}
+		return false
 	}
 
 	// Check other players
 	for _, p := range b.players {
 		if p.online && p.id != 0 && isBoxIntersect(p.position) {
 			b.mu.Unlock()
-			b.reply(fmt.Sprintf("Cannot place: player %s is standing inside (%d, %d, %d).",
-				p.name, targetPos.X(), targetPos.Y(), targetPos.Z()))
-			return
+			if !quiet {
+				b.reply(fmt.Sprintf("Cannot place: player %s is standing inside (%d, %d, %d).",
+					p.name, targetPos.X(), targetPos.Y(), targetPos.Z()))
+			}
+			return false
 		}
 	}
 
@@ -286,12 +305,20 @@ func (b *Bot) placeBlockAt(targetPos protocol.BlockPos) {
 		}
 	}
 
-	// If no known solid neighbor block is found in cache (e.g. initial spawn),
-	// default to placing on top of the block below targetPos (face 1 of target Y-1).
+	// If no known solid neighbor block is found:
+	// - When targetPos is known air (chunk/block cache), click targetPos directly so Bedrock
+	//   air-places at targetPos itself rather than placing a floating block at target Y-1.
+	// - Otherwise fall back to clicking target Y-1 face 1.
 	if !foundNeighbor {
-		clickedBlockPos = blockPosOffset(targetPos, 0)
-		clickedFace = 1
-		neighborRuntime = b.blockRuntimeIDs[clickedBlockPos]
+		if targetKnown {
+			clickedBlockPos = targetPos
+			clickedFace = 1
+			neighborRuntime = targetRID
+		} else {
+			clickedBlockPos = blockPosOffset(targetPos, 0)
+			clickedFace = 1
+			neighborRuntime = b.blockRuntimeIDs[clickedBlockPos]
+		}
 	}
 
 	// 5. Orient the bot towards the clicked block
@@ -338,77 +365,241 @@ func (b *Bot) placeBlockAt(targetPos protocol.BlockPos) {
 	upCh := b.blockRuntimeIDUpdated
 	b.mu.Unlock()
 
-	// Wait 80ms (covers 1-2 ticks) for moveTick to transmit PlayerAuthInput with ItemInteractionData
-	time.Sleep(80 * time.Millisecond)
-
-	// Direct fallback: also send the explicit InventoryTransaction packet
-	b.mu.Lock()
-	c = b.conn
-	if c != nil {
-		// Refresh runtime ID in case moveTick or an update arrived
-		if currentRID, ok := b.blockRuntimeIDs[clickedBlockPos]; ok && currentRID != 0 {
-			txData.BlockRuntimeID = currentRID
+	// Wait up to 120ms for moveTick to transmit PlayerAuthInput with ItemInteractionData.
+	deadline := time.Now().Add(120 * time.Millisecond)
+	sentViaAuth := false
+	for time.Now().Before(deadline) {
+		b.mu.Lock()
+		stillPending := b.placePending != nil
+		b.mu.Unlock()
+		if !stillPending {
+			sentViaAuth = true
+			break
 		}
-		txData.Position = b.pos
+		time.Sleep(15 * time.Millisecond)
 	}
+
+	// Only send explicit InventoryTransaction if moveTick did not consume placePending.
+	if !sentViaAuth {
+		b.mu.Lock()
+		c = b.conn
+		if c != nil {
+			if currentRID, ok := b.blockRuntimeIDs[clickedBlockPos]; ok && currentRID != 0 {
+				txData.BlockRuntimeID = currentRID
+			}
+			txData.Position = b.pos
+		}
+		b.placePending = nil
+		b.placePendingSwing = false
+		b.mu.Unlock()
+
+		if c != nil {
+			b.markPacketSent(fmt.Sprintf("InventoryTransaction (UseItemActionClickBlock place pos=%v face=%d target=%v)", clickedBlockPos, clickedFace, targetPos))
+			_ = c.WritePacket(&packet.InventoryTransaction{
+				TransactionData: &txData,
+			})
+			_ = c.WritePacket(&packet.Animate{
+				ActionType:      packet.AnimateActionSwingArm,
+				EntityRuntimeID: entityID,
+			})
+			_ = c.Flush()
+		}
+	}
+
+	// Wait briefly for UpdateBlock confirmation at targetPos so sequential placements
+	// (like `cage`) see the new block as a solid neighbor and don't race HeldItem count.
+	confirmed := false
+	if upCh != nil {
+		waitDeadline := time.Now().Add(200 * time.Millisecond)
+		for time.Now().Before(waitDeadline) {
+			b.mu.Lock()
+			rid, ok := b.blockRuntimeIDs[targetPos]
+			isAir := !ok || rid == 0 || (b.mineAirRuntimeIDs != nil && b.mineAirRuntimeIDs[rid])
+			b.mu.Unlock()
+			if !isAir {
+				confirmed = true
+				break
+			}
+			rem := time.Until(waitDeadline)
+			if rem <= 0 {
+				break
+			}
+			select {
+			case <-upCh:
+			case <-time.After(rem):
+			}
+		}
+	}
+
+	log.Printf("bebot: placed %s at (%d, %d, %d) clickedBlock=(%d, %d, %d) face=%d confirmed=%v\n",
+		cleanName, targetPos.X(), targetPos.Y(), targetPos.Z(), clickedBlockPos.X(), clickedBlockPos.Y(), clickedBlockPos.Z(), clickedFace, confirmed)
+	if !quiet {
+		b.reply(fmt.Sprintf("Placed %s at (%d, %d, %d).", cleanName, targetPos.X(), targetPos.Y(), targetPos.Z()))
+	}
+	if upCh != nil {
+		return confirmed
+	}
+	return sentViaAuth
+}
+
+func (b *Bot) ensurePlaceableBlockInHotbar() bool {
+	b.mu.Lock()
+	held := b.heldItem
+	if held.Stack.Count > 0 {
+		name := b.itemNameLocked(held.Stack.ItemType.NetworkID)
+		if isPlaceableBlockItem(name, held) {
+			b.mu.Unlock()
+			return true
+		}
+	}
+	foundHotbar := -1
+	foundInv := -1
+	for i, item := range b.inventory {
+		if i >= 36 || item.Stack.Count == 0 {
+			continue
+		}
+		name := b.itemNameLocked(item.Stack.ItemType.NetworkID)
+		if !isPlaceableBlockItem(name, item) {
+			continue
+		}
+		if i < 9 {
+			foundHotbar = i
+			break
+		}
+		if foundInv < 0 {
+			foundInv = i
+		}
+	}
+	c := b.conn
 	b.mu.Unlock()
 
-	if c != nil {
-		b.markPacketSent(fmt.Sprintf("InventoryTransaction (UseItemActionClickBlock place pos=%v face=%d target=%v)", clickedBlockPos, clickedFace, targetPos))
-		_ = c.WritePacket(&packet.InventoryTransaction{
-			TransactionData: &txData,
-		})
-		_ = c.WritePacket(&packet.Animate{
-			ActionType:      packet.AnimateActionSwingArm,
-			EntityRuntimeID: entityID,
-		})
-		_ = c.Flush()
+	if foundHotbar >= 0 {
+		b.selectHotbarQuiet(byte(foundHotbar))
+		return true
+	}
+	if foundInv >= 0 && c != nil {
+		if b.swapOrMoveSlot(c, foundInv, 8) {
+			b.selectHotbarQuiet(8)
+			return true
+		}
+	}
+	return false
+}
+
+// cageCmd handles: cage <x y z | player | here> [full]
+func (b *Bot) cageCmd(args []string) {
+	if len(args) == 0 {
+		b.reply("Usage: cage <x y z | player | here> [full]")
+		return
 	}
 
-	// Solution 3 Auto-Retry Fallback:
-	// If the neighbor runtime ID was initially 0 or unknown, wait up to 150ms for a corrective UpdateBlock.
-	// If one arrives with the updated block ID, immediately re-fire the transaction with the verified ID.
-	if neighborRuntime == 0 && upCh != nil {
-		go func() {
-			timer := time.NewTimer(150 * time.Millisecond)
-			defer timer.Stop()
+	full := false
+	var filtered []string
+	for _, a := range args {
+		if strings.EqualFold(a, "full") {
+			full = true
+			continue
+		}
+		filtered = append(filtered, a)
+	}
+	if len(filtered) == 0 {
+		b.reply("Usage: cage <x y z | player | here> [full]")
+		return
+	}
 
-			select {
-			case updatedPos := <-upCh:
-				if updatedPos == clickedBlockPos {
-					b.mu.Lock()
-					conn := b.conn
-					newRID := b.blockRuntimeIDs[clickedBlockPos]
-					curHeld := b.heldItem
-					curHotbar := b.hotbarSlot
-					curPos := b.pos
-					b.mu.Unlock()
+	var center protocol.BlockPos
+	if strings.EqualFold(filtered[0], "here") {
+		b.mu.Lock()
+		sender := cleanChatName(strings.TrimSpace(b.commandSender))
+		fromConsole := b.fromConsole
+		b.mu.Unlock()
+		if sender == "" || fromConsole {
+			b.reply("'cage here' requires an in-game player sender.")
+			return
+		}
+		pEntry, found := b.resolvePlayer(sender)
+		if !found || pEntry.id == 0 || !pEntry.hasLocation {
+			b.reply(fmt.Sprintf("Player %s is not in render distance.", sender))
+			return
+		}
+		center = vec3ToBlockPos(pEntry.position)
+	} else if len(filtered) >= 3 {
+		x, errX := strconv.ParseFloat(filtered[0], 64)
+		y, errY := strconv.ParseFloat(filtered[1], 64)
+		z, errZ := strconv.ParseFloat(filtered[2], 64)
+		if errX != nil || errY != nil || errZ != nil {
+			b.reply("Usage: cage <x y z | player | here> [full]")
+			return
+		}
+		center = protocol.BlockPos{int32(math.Floor(x)), int32(math.Floor(y)), int32(math.Floor(z))}
+	} else {
+		targetName := filtered[0]
+		pEntry, found := b.resolvePlayer(targetName)
+		if !found || pEntry.id == 0 || !pEntry.hasLocation {
+			b.reply(fmt.Sprintf("Player %s not found or out of range.", targetName))
+			return
+		}
+		center = vec3ToBlockPos(pEntry.position)
+	}
 
-					if conn != nil && newRID != 0 {
-						log.Printf("bebot: auto-retry placement with corrective blockRuntimeID=%d at (%d, %d, %d)\n",
-							newRID, targetPos.X(), targetPos.Y(), targetPos.Z())
-						retryTx := txData
-						retryTx.BlockRuntimeID = newRID
-						retryTx.HeldItem = curHeld
-						retryTx.HotBarSlot = int32(curHotbar)
-						retryTx.Position = curPos
+	b.mu.Lock()
+	cc := b.chunkCache
+	c := b.conn
+	b.mu.Unlock()
+	if cc != nil && !cc.IsEnabled() && c != nil {
+		subPos := protocol.SubChunkPos{center.X() >> 4, center.Y() >> 4, center.Z() >> 4}
+		cc.Enable(subPos)
+		if missing := cc.MissingOffsets(); len(missing) > 0 {
+			b.requestSubChunks(subPos, missing)
+			time.Sleep(200 * time.Millisecond)
+		}
+	}
 
-						_ = conn.WritePacket(&packet.InventoryTransaction{
-							TransactionData: &retryTx,
-						})
-						_ = conn.WritePacket(&packet.Animate{
-							ActionType:      packet.AnimateActionSwingArm,
-							EntityRuntimeID: entityID,
-						})
-						_ = conn.Flush()
+	var offsets [][3]int32
+	if full {
+		for dy := int32(-1); dy <= 2; dy++ {
+			for dx := int32(-1); dx <= 1; dx++ {
+				for dz := int32(-1); dz <= 1; dz++ {
+					if dx == 0 && dz == 0 && (dy == 0 || dy == 1) {
+						continue
 					}
+					offsets = append(offsets, [3]int32{dx, dy, dz})
 				}
-			case <-timer.C:
 			}
-		}()
+		}
+	} else {
+		offsets = [][3]int32{
+			{0, -1, 0},
+			{-1, 0, 0}, {1, 0, 0}, {0, 0, -1}, {0, 0, 1},
+			{-1, 1, 0}, {1, 1, 0}, {0, 1, -1}, {0, 1, 1},
+			{0, 2, 0},
+		}
 	}
 
-	log.Printf("bebot: placed %s at (%d, %d, %d) clickedBlock=(%d, %d, %d) face=%d\n",
-		cleanName, targetPos.X(), targetPos.Y(), targetPos.Z(), clickedBlockPos.X(), clickedBlockPos.Y(), clickedBlockPos.Z(), clickedFace)
-	b.reply(fmt.Sprintf("Placed %s at (%d, %d, %d).", cleanName, targetPos.X(), targetPos.Y(), targetPos.Z()))
+	placed := 0
+	var retry []protocol.BlockPos
+	for _, off := range offsets {
+		if !b.ensurePlaceableBlockInHotbar() {
+			if placed == 0 {
+				b.reply("Cannot build cage: no placeable blocks in inventory.")
+				return
+			}
+			break
+		}
+		pos := protocol.BlockPos{center.X() + off[0], center.Y() + off[1], center.Z() + off[2]}
+		if b.placeBlockInternal(pos, true) {
+			placed++
+		} else {
+			retry = append(retry, pos)
+		}
+	}
+	for _, pos := range retry {
+		if !b.ensurePlaceableBlockInHotbar() {
+			break
+		}
+		if b.placeBlockInternal(pos, true) {
+			placed++
+		}
+	}
+	b.reply(fmt.Sprintf("Built cage around (%d, %d, %d) (%d/%d blocks placed).", center.X(), center.Y(), center.Z(), placed, len(offsets)))
 }
