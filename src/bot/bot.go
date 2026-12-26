@@ -140,6 +140,20 @@ type Bot struct {
 	stackPending                 map[int32]chan uint8
 	containerOpen                chan struct{}
 	containerContent             chan struct{}
+	noteBlockUpdated             chan protocol.BlockPos
+	noteBlockWaitPos             *protocol.BlockPos
+	noteBlockPitches             map[protocol.BlockPos]int
+	noteSpamCancel               context.CancelFunc
+	noteLeftQueue                []protocol.BlockPos
+	noteFloorBlocks              []protocol.BlockPos
+	noteFloorMap                 map[int]protocol.BlockPos
+	noteFloorMultiMap            map[uint32]protocol.BlockPos
+	noteFloorMode                string
+	noteFloorCancel              context.CancelFunc
+	noteFloorGen                 uint64
+	noteFloorDone                chan struct{}
+	noteFloorList                []string
+	noteFloorSeekCh              chan time.Duration
 	containerActive              bool
 	containerOpening             bool
 	containerContentReceived     bool
@@ -173,7 +187,9 @@ type Bot struct {
 	breakTicks                   int
 	breakAnimation               bool
 	breakRepeat                  bool
+	breakUntilAir                bool
 	abortBreakTarget             *protocol.BlockPos
+	lastBreakTarget              *protocol.BlockPos
 	inventory                    []protocol.ItemInstance
 	offhand                      protocol.ItemInstance
 	armor                        [4]protocol.ItemInstance

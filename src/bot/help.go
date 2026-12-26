@@ -141,12 +141,34 @@ Examples:
   bebot waypoint goto base`,
 
 	"place": `§6=== Help: place ===§r
-Description: Places the block the bot is currently holding in hand at specified coordinates.
+Description: Places the block the bot is currently holding in hand at specified coordinates (air-places directly when chunk cache confirms no solid neighbors).
 Aliases: placeblock
 Syntax: place <x y z>
 Examples:
   bebot place 256 62 -219
   !b place 100 64 -200`,
+
+	"cage": `§6=== Help: cage ===§r
+Description: Builds a protective cage around coordinates or a player using solid-neighbor + air-place.
+Syntax: cage <x y z | player | here> [full]
+Examples:
+  bebot cage here
+  bebot cage Steve full
+  bebot cage 276 64 -213`,
+
+	"note": `§6=== Help: note ===§r
+Description: Plays, tunes, or spams a Note Block.
+Aliases: noteblock
+Syntax:
+  note <x y z> - play the noteblock (left-click)
+  note <x y z> <0-24|n0-n24|note> [unsafe] - tune to target pitch
+  note <x y z> spam <dur> <tune|same|left> [bunch] - spam right-click (tune) or left-click (same)
+  note stopspam - stop active note spam loop
+Examples:
+  bebot note 100 64 -200
+  bebot note 100 64 -200 n12 unsafe
+  bebot note 100 64 -200 spam 5s same bunch
+  bebot note stopspam`,
 
 	"break": `§6=== Help: break ===§r
 Description: Breaks a single block at specified coordinates.
@@ -571,6 +593,20 @@ var aliasMapping = map[string]string{
 	"wake":            "wakeup",
 	"unsleep":         "wakeup",
 	"slot":            "hotbar",
+	"noteblock":       "note",
+	"notefloor": `§6=== Help: notefloor ===§r
+Description: Scans a floor of Note Blocks, analyses instruments, auto-tunes (mono or multiple instruments), and plays .nbs or .json songs.
+Syntax:
+  notefloor scan [radius] - scan nearby Note Blocks within reach
+  notefloor set <x1 y1 z1> <x2 y2 z2> - register Note Blocks in a box
+  notefloor mode <mono|multiple> - set default mode (mono ignores instrument; multiple matches block below)
+  notefloor list [dir] - list .nbs/.json songs in a directory (default: song) with numbers
+  notefloor analyse <path | dir num> [scan] - list all instruments, required under-blocks, and pitches (with optional nearby floor scan)
+  notefloor build <path | dir num | inst count> - build/convert nearby note blocks by breaking & placing blocks from inventory
+  notefloor tune <path | dir num> [mono|multiple] [unsafe] - tune floor blocks to song
+  notefloor play <path | dir num> [mono|multiple] [unsafe] [tps] [loop] - auto-tune if needed and play song (optional TPS speed & loop)
+  notefloor ff <seconds|duration> - fast-forward (or rewind with -sec) currently playing song
+  notefloor status / stop - show status or stop playing`,
 	"loopdrop":        "droploop",
 	"stopdrop":        "stopdroploop",
 	"stoploopdrop":    "stopdroploop",
@@ -635,6 +671,9 @@ func (b *Bot) helpCmd(p []string) {
 		{
 			"§6--- Bebot Help [2/4: Mining & Building] ---§r",
 			"place <x y z> - place held block at coordinates",
+			"cage <x y z|player|here> [full] - build a cage around target",
+			"note <x y z> [pitch|spam ...] - play, tune, or spam a note block",
+			"notefloor <scan|set|tune|play|stop|status> - tune & play NBS JSON songs on a noteblock floor",
 			"break <x y z> [animation] - break a single block",
 			"mine <pos1> <pos2> [repeat] [faceAccurate] - area mine top-down",
 			"mine timeout <seconds> - set per-block break timeout (default 3.0s)",

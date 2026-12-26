@@ -647,6 +647,31 @@ func (b *Bot) moveTick(c *minecraft.Conn, jump bool) protocol.InputFlags {
 		actions = append(actions, protocol.PlayerBlockAction{Action: int32(protocol.PlayerActionAbortBreak), BlockPos: *abortBt, Face: abortFace})
 	}
 
+	b.mu.Lock()
+	var nlQueue []protocol.BlockPos
+	if len(b.noteLeftQueue) > 0 {
+		const maxNoteClicksPerTick = 48 // 2 BlockActions each = 96 <= BDS 100-element limit on PlayerAuthInput
+		if len(b.noteLeftQueue) > maxNoteClicksPerTick*2 {
+			b.noteLeftQueue = b.noteLeftQueue[len(b.noteLeftQueue)-maxNoteClicksPerTick*2:]
+		}
+		n := len(b.noteLeftQueue)
+		if n > maxNoteClicksPerTick {
+			n = maxNoteClicksPerTick
+		}
+		nlQueue = append([]protocol.BlockPos(nil), b.noteLeftQueue[:n]...)
+		b.noteLeftQueue = b.noteLeftQueue[n:]
+	}
+	b.mu.Unlock()
+	if len(nlQueue) > 0 {
+		for _, nlPos := range nlQueue {
+			actions = append(actions,
+				protocol.PlayerBlockAction{Action: int32(protocol.PlayerActionStartBreak), BlockPos: nlPos, Face: 1},
+				protocol.PlayerBlockAction{Action: int32(protocol.PlayerActionAbortBreak), BlockPos: nlPos, Face: 1},
+			)
+		}
+		mineSwing = true
+	}
+
 	if bt != nil {
 		btFace := int32(1)
 		if !b.mineActive || b.mineFaceAccurate {
@@ -758,9 +783,12 @@ func (b *Bot) moveTick(c *minecraft.Conn, jump bool) protocol.InputFlags {
 					if b.mineCount%25 == 0 || len(b.mineQueue) == 0 {
 						log.Printf("bebot: mined %d/%d blocks\n", b.mineCount, b.mineTotal)
 					}
-				} else if !b.mineActive {
+				} else if !b.mineActive && !b.breakUntilAir {
+					b.abortBreakTarget = bt
 					b.breakTarget = nil
 					b.breakTicks = 0
+				} else if b.breakUntilAir && !stalled {
+					b.breakTicks++
 				}
 				b.mu.Unlock()
 			} else {
@@ -825,7 +853,7 @@ func (b *Bot) moveTick(c *minecraft.Conn, jump bool) protocol.InputFlags {
 		}
 		if mineSwing || (bt != nil && b.mineActive && b.breakTicks%4 == 0) {
 			_ = c.WritePacket(&packet.Animate{ActionType: packet.AnimateActionSwingArm, EntityRuntimeID: b.entityID, SwingSource: packet.AnimateSwingSourceMine})
-			if mineSwing {
+			if mineSwing && bt != nil {
 				if tracePackets {
 					log.Printf("bebot: break input action=%d target=%d %d %d\n", protocol.PlayerActionStartBreak, bt.X(), bt.Y(), bt.Z())
 				}

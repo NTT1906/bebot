@@ -246,6 +246,8 @@ DiscoveryLoop:
 	b.mineCurrent = nil
 	b.mineStuckTicks = 0
 	b.stopDropLoop()
+	b.stopNoteFloor()
+	b.stopNoteSpam()
 	game := c.GameData()
 	b.entityUniqueID = game.EntityUniqueID
 	b.offlineSayNoOp = game.PlayerPermissions < 2
@@ -473,6 +475,8 @@ func (b *Bot) connect(ctx context.Context) error {
 	b.mineCurrent = nil
 	b.mineStuckTicks = 0
 	b.stopDropLoop()
+	b.stopNoteFloor()
+	b.stopNoteSpam()
 	game := c.GameData()
 	b.entityUniqueID = game.EntityUniqueID
 	b.offlineSayNoOp = game.PlayerPermissions < 2
@@ -606,7 +610,14 @@ func (b *Bot) readPackets(c *minecraft.Conn) error {
 				b.containerTileEntities = make(map[protocol.BlockPos]map[string]any)
 			}
 			b.containerTileEntities[p.Position] = p.NBTData
+			nbCh := b.noteBlockUpdated
 			b.mu.Unlock()
+			if nbCh != nil {
+				select {
+				case nbCh <- p.Position:
+				default:
+				}
+			}
 		case *packet.BlockEvent:
 			if tracePackets {
 				b.mu.Lock()
@@ -614,6 +625,25 @@ func (b *Bot) readPackets(c *minecraft.Conn) error {
 				b.mu.Unlock()
 				if logBlockEvent {
 					log.Printf("bebot: BlockEvent pos=%v type=%d data=%d\n", p.Position, p.EventType, p.EventData)
+				}
+			}
+			if p.EventData >= 0 && p.EventData <= 24 {
+				b.mu.Lock()
+				isTarget := (b.noteBlockWaitPos != nil && *b.noteBlockWaitPos == p.Position) || b.isKnownNoteBlockLocked(p.Position)
+				var nbCh chan protocol.BlockPos
+				if isTarget {
+					if b.noteBlockPitches == nil {
+						b.noteBlockPitches = make(map[protocol.BlockPos]int)
+					}
+					b.noteBlockPitches[p.Position] = int(p.EventData)
+					nbCh = b.noteBlockUpdated
+				}
+				b.mu.Unlock()
+				if nbCh != nil {
+					select {
+					case nbCh <- p.Position:
+					default:
+					}
 				}
 			}
 		case *packet.CommandOutput:
@@ -1192,7 +1222,7 @@ func (b *Bot) readPackets(c *minecraft.Conn) error {
 					log.Printf("bebot: received dynamic InventoryContent dynID=%d items=%d ContainerID=%d\n", dynID, len(p.Content), p.Container.ContainerID)
 				}
 			}
-			if tracePackets {
+			if tracePackets && b.debugDumpPacketInventoryOn() {
 				log.Printf("bebot: trace: InventoryContent WindowID=%d ContainerID=%d DynamicID=%d items=%d\n", p.WindowID, p.Container.ContainerID, dynID, len(p.Content))
 			}
 			if p.WindowID == 0 {
@@ -1254,7 +1284,7 @@ func (b *Bot) readPackets(c *minecraft.Conn) error {
 				}
 			}
 		case *packet.InventorySlot:
-			if tracePackets {
+			if tracePackets && b.debugDumpPacketInventoryOn() {
 				log.Printf("bebot: trace: InventorySlot WindowID=%d Slot=%d Item=%v\n", p.WindowID, p.Slot, p.NewItem.Stack.ItemType.NetworkID)
 			}
 			if p.WindowID == 0 {
@@ -1465,4 +1495,11 @@ func formatBedTranslation(msg string) string {
 	default:
 		return ""
 	}
+}
+
+func (b *Bot) debugDumpPacketInventoryOn() bool {
+	b.mu.Lock()
+	on := config.DebugDumpPacketInventoryOn(b.cfg)
+	b.mu.Unlock()
+	return on
 }

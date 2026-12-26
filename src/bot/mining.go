@@ -61,6 +61,16 @@ func (b *Bot) startBreaking(pos protocol.BlockPos, animate bool, repeat bool) {
 func (b *Bot) stopBreaking() {
 	b.mu.Lock()
 	if b.breakTarget == nil {
+		if b.lastBreakTarget != nil {
+			pos := *b.lastBreakTarget
+			b.abortBreakTarget = &pos
+			b.lastBreakTarget = nil
+			b.breakTicks = 0
+			b.breakRepeat = false
+			b.mu.Unlock()
+			log.Printf("bebot: aborted last breaking block at %d %d %d\n", pos.X(), pos.Y(), pos.Z())
+			return
+		}
 		b.mu.Unlock()
 		log.Println("bebot: no block breaking operation is active")
 		return
@@ -68,8 +78,10 @@ func (b *Bot) stopBreaking() {
 	pos := *b.breakTarget
 	b.abortBreakTarget = &pos
 	b.breakTarget = nil
+	b.lastBreakTarget = nil
 	b.breakTicks = 0
 	b.breakRepeat = false
+	b.breakUntilAir = false
 	b.mu.Unlock()
 
 	log.Printf("bebot: stopped breaking block at %d %d %d\n", pos.X(), pos.Y(), pos.Z())
@@ -182,6 +194,8 @@ func (b *Bot) isAirRuntimeIDLocked(rid uint32) bool {
 // b.mu must be held by the caller.
 func (b *Bot) beginBreakTrackingLocked(pos protocol.BlockPos) {
 	b.breakTarget = &pos
+	pCopy := pos
+	b.lastBreakTarget = &pCopy
 	b.breakTicks = 0
 	b.mineBreakInitialRuntimeID = 0
 	b.mineBreakInitialKnown = false
