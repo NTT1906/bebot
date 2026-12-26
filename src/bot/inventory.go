@@ -76,10 +76,8 @@ func playerSlotCandidates(slot int) []slotCandidate {
 	}
 	if slot >= 9 && slot <= 35 {
 		return []slotCandidate{
-			{container: protocol.ContainerCombinedHotBarAndInventory, slot: byte(slot)},
-			{container: protocol.ContainerInventory, slot: byte(slot - 9)},
 			{container: protocol.ContainerInventory, slot: byte(slot)},
-			{container: protocol.ContainerCombinedHotBarAndInventory, slot: byte(slot - 9)},
+			{container: protocol.ContainerCombinedHotBarAndInventory, slot: byte(slot)},
 		}
 	}
 	return nil
@@ -187,6 +185,39 @@ func (b *Bot) openInventory(c *minecraft.Conn) (byte, bool) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	return protocol.WindowIDInventory, true
+}
+
+// withOpenInventory opens the player's inventory screen (if not already open),
+// runs fn, and closes the opened WindowID before returning.
+func (b *Bot) withOpenInventory(c *minecraft.Conn, fn func() bool) bool {
+	if c == nil || fn == nil {
+		return false
+	}
+	wID, opened := b.openInventory(c)
+	if opened {
+		defer b.closeInventory(c, wID)
+	}
+	return fn()
+}
+
+// runInvAction executes tryStack (optionally wrapped in withOpenInventory when openUI is true),
+// falling back to legacyFallback if tryStack returns false.
+func (b *Bot) runInvAction(c *minecraft.Conn, openUI bool, tryStack func() bool, legacyFallback func() bool) bool {
+	if tryStack != nil {
+		var ok bool
+		if openUI {
+			ok = b.withOpenInventory(c, tryStack)
+		} else {
+			ok = tryStack()
+		}
+		if ok {
+			return true
+		}
+	}
+	if legacyFallback != nil {
+		return legacyFallback()
+	}
+	return false
 }
 
 func (b *Bot) closeInventory(c *minecraft.Conn, wID byte) {
@@ -2224,20 +2255,12 @@ func (b *Bot) swapOrMoveSlot(c *minecraft.Conn, srcSlot, dstSlot int) bool {
 		return true
 	}
 
-	// Try ItemStackRequest first
-	wID, opened := b.openInventory(c)
-	if opened {
-		defer b.closeInventory(c, wID)
-	}
-
-	srcCands := playerSlotCandidates(srcSlot)
-	dstCands := playerSlotCandidates(dstSlot)
-
-	reqSucceeded := false
-	if len(srcCands) > 0 && len(dstCands) > 0 {
-		srcCand := srcCands[0]
-		dstCand := dstCands[0]
-
+	tryStack := func() bool {
+		srcContainer, srcSlotID, ok1 := playerSlotContainer(srcSlot)
+		dstContainer, dstSlotID, ok2 := playerSlotContainer(dstSlot)
+		if !ok1 || !ok2 || srcItem.StackNetworkID == 0 {
+			return false
+		}
 		if dstItem.Stack.Count == 0 {
 			count := srcItem.Stack.Count
 			if count > 255 {
@@ -2245,71 +2268,59 @@ func (b *Bot) swapOrMoveSlot(c *minecraft.Conn, srcSlot, dstSlot int) bool {
 			}
 			take := &protocol.TakeStackRequestAction{}
 			take.Count = byte(count)
-			take.Source = stackReqSlotInfo(srcCand.container, srcCand.slot, srcItem.StackNetworkID)
+			take.Source = stackReqSlotInfo(srcContainer, srcSlotID, srcItem.StackNetworkID)
 			take.Destination = stackReqSlotInfo(protocol.ContainerCursor, 0, 0)
 
 			place := &protocol.PlaceStackRequestAction{}
 			place.Count = byte(count)
 			place.Source = stackReqSlotInfo(protocol.ContainerCursor, 0, srcItem.StackNetworkID)
-			place.Destination = stackReqSlotInfo(dstCand.container, dstCand.slot, 0)
+			place.Destination = stackReqSlotInfo(dstContainer, dstSlotID, 0)
 
 			ok, _ := b.sendItemStackRequest(c, []protocol.StackRequestAction{take, place})
-			if ok {
-				reqSucceeded = true
-			}
-		} else {
-			swap := &protocol.SwapStackRequestAction{
-				Source:      stackReqSlotInfo(srcCand.container, srcCand.slot, srcItem.StackNetworkID),
-				Destination: stackReqSlotInfo(dstCand.container, dstCand.slot, dstItem.StackNetworkID),
-			}
-			ok, _ := b.sendItemStackRequest(c, []protocol.StackRequestAction{swap})
-			if ok {
-				reqSucceeded = true
-			}
+			return ok
 		}
+		if dstItem.StackNetworkID == 0 {
+			return false
+		}
+		swap := &protocol.SwapStackRequestAction{
+			Source:      stackReqSlotInfo(srcContainer, srcSlotID, srcItem.StackNetworkID),
+			Destination: stackReqSlotInfo(dstContainer, dstSlotID, dstItem.StackNetworkID),
+		}
+		ok, _ := b.sendItemStackRequest(c, []protocol.StackRequestAction{swap})
+		return ok
 	}
 
-	if reqSucceeded {
-		b.mu.Lock()
-		b.inventory[srcSlot] = dstItem
-		b.inventory[dstSlot] = srcItem
-		if byte(srcSlot) == b.hotbarSlot {
-			b.heldItem = dstItem
+	legacyFallback := func() bool {
+		tx := &packet.InventoryTransaction{
+			Actions: []protocol.InventoryAction{
+				{
+					SourceType:    protocol.InventoryActionSourceContainer,
+					WindowID:      protocol.Option(int8(protocol.WindowIDInventory)),
+					InventorySlot: uint32(srcSlot),
+					OldItem:       srcItem,
+					NewItem:       dstItem,
+				},
+				{
+					SourceType:    protocol.InventoryActionSourceContainer,
+					WindowID:      protocol.Option(int8(protocol.WindowIDInventory)),
+					InventorySlot: uint32(dstSlot),
+					OldItem:       dstItem,
+					NewItem:       srcItem,
+				},
+			},
+			TransactionData: &protocol.NormalTransactionData{},
 		}
-		if byte(dstSlot) == b.hotbarSlot {
-			b.heldItem = srcItem
+		if err := c.WritePacket(tx); err != nil {
+			log.Printf("bebot: sort-inv swap tx slot %d <-> %d failed: %v\n", srcSlot, dstSlot, err)
+			return false
 		}
-		b.mu.Unlock()
-		b.sendHeldItem(c)
-		time.Sleep(15 * time.Millisecond)
+		_ = c.Flush()
 		return true
 	}
 
-	// Fallback to balanced packet.InventoryTransaction
-	tx := &packet.InventoryTransaction{
-		Actions: []protocol.InventoryAction{
-			{
-				SourceType:    protocol.InventoryActionSourceContainer,
-				WindowID:      protocol.Option(int8(protocol.WindowIDInventory)),
-				InventorySlot: uint32(srcSlot),
-				OldItem:       srcItem,
-				NewItem:       dstItem,
-			},
-			{
-				SourceType:    protocol.InventoryActionSourceContainer,
-				WindowID:      protocol.Option(int8(protocol.WindowIDInventory)),
-				InventorySlot: uint32(dstSlot),
-				OldItem:       dstItem,
-				NewItem:       srcItem,
-			},
-		},
-		TransactionData: &protocol.NormalTransactionData{},
-	}
-	if err := c.WritePacket(tx); err != nil {
-		log.Printf("bebot: sort-inv swap tx slot %d <-> %d failed: %v\n", srcSlot, dstSlot, err)
+	if !b.runInvAction(c, true, tryStack, legacyFallback) {
 		return false
 	}
-	_ = c.Flush()
 
 	b.mu.Lock()
 	b.inventory[srcSlot] = dstItem

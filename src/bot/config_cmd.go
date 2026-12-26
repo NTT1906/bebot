@@ -264,7 +264,7 @@ func setConfigField(key string, fv reflect.Value, raw string) error {
 	case reflect.String:
 		normKey := strings.ToLower(strings.ReplaceAll(key, "-", "_"))
 		normKey = strings.ReplaceAll(normKey, "behavior.", "behaviour.")
-		if normKey == "behaviour.drop_item_mode" {
+		if normKey == "behaviour.drop_item_mode" || normKey == "behaviour.equip_item_mode" {
 			if config.IsDefaultKeyword(raw) {
 				fv.SetString("")
 				return nil
@@ -427,6 +427,9 @@ func formatConfigValue(key string, fv reflect.Value, cfg config.Config) string {
 		normKey = strings.ReplaceAll(normKey, "behavior.", "behaviour.")
 		if normKey == "behaviour.drop_item_mode" && fv.String() == "" {
 			return fmt.Sprintf("<default: %q>", config.DefaultDropItemMode)
+		}
+		if normKey == "behaviour.equip_item_mode" && fv.String() == "" {
+			return fmt.Sprintf("<default: %q>", config.DefaultEquipItemMode)
 		}
 		return fmt.Sprintf("%q", fv.String())
 	case reflect.Float32, reflect.Float64:

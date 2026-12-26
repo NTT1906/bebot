@@ -78,6 +78,22 @@ type PathfindingWeights struct {
 	Vertical     float64 `json:"vertical,omitempty" toml:"vertical,omitempty"`
 }
 
+// DefaultEquipItemMode is the default equip protocol mode ("item_stack" or "legacy").
+const DefaultEquipItemMode = "item_stack"
+
+// EquipItemMode returns the configured equip item mode ("item_stack" or "legacy"),
+// defaulting to DefaultEquipItemMode when unset or unrecognized.
+func EquipItemMode(cfg Config) string {
+	switch strings.ToLower(strings.TrimSpace(cfg.Behaviour.EquipItemMode)) {
+	case "legacy":
+		return "legacy"
+	case "item_stack", "itemstack", "stack", "":
+		return DefaultEquipItemMode
+	default:
+		return DefaultEquipItemMode
+	}
+}
+
 // DefaultPathfindingWeights returns the built-in move costs.
 func DefaultPathfindingWeights() PathfindingWeights {
 	return PathfindingWeights{
@@ -220,6 +236,7 @@ type Config struct {
 		PaletteLoad            *bool             `json:"palette_load,omitempty" toml:"palette-load,omitempty"`
 		ChunkLoad              *bool             `json:"chunk_load,omitempty" toml:"chunk-load,omitempty"`
 		DropItemMode           string            `json:"drop_item_mode,omitempty" toml:"drop-item-mode,omitempty"`
+		EquipItemMode          string            `json:"equip_item_mode,omitempty" toml:"equip-item-mode,omitempty"`
 		Pathfinding            PathfindingConfig `json:"pathfinding" toml:"pathfinding"`
 		Mining                 MiningConfig      `json:"mining" toml:"mining"`
 		Rules                  RulesConfig       `json:"rules,omitzero" toml:"rules,omitzero"`

@@ -495,6 +495,13 @@ func (b *Bot) checkAutoTotemAndArmor() {
 	}
 }
 
+func (b *Bot) equipItemStackOn() bool {
+	b.mu.Lock()
+	mode := config.EquipItemMode(b.cfg)
+	b.mu.Unlock()
+	return mode != "legacy"
+}
+
 func (b *Bot) equipBestTotem(c *minecraft.Conn) {
 	b.mu.Lock()
 	offhand := b.offhand
@@ -523,8 +530,37 @@ func (b *Bot) equipBestTotem(c *minecraft.Conn) {
 	if totemSlot < 0 {
 		return
 	}
-	if b.moveInventoryToEquipDirect(c, totemSlot, totemItem, protocol.ContainerOffhand, 1, offhand) ||
-		b.moveInventoryToEquipDirect(c, totemSlot, totemItem, protocol.ContainerOffhand, 0, offhand) {
+	equipped := false
+	if b.equipItemStackOn() {
+		equipped = b.moveInventoryToEquip(c, totemSlot, totemItem, protocol.ContainerOffhand, 1, offhand) ||
+			b.moveInventoryToEquip(c, totemSlot, totemItem, protocol.ContainerOffhand, 0, offhand)
+	}
+	if !equipped {
+		tx := &packet.InventoryTransaction{
+			Actions: []protocol.InventoryAction{
+				{
+					SourceType:    protocol.InventoryActionSourceContainer,
+					WindowID:      protocol.Option(int8(protocol.WindowIDInventory)),
+					InventorySlot: uint32(totemSlot),
+					OldItem:       totemItem,
+					NewItem:       offhand,
+				},
+				{
+					SourceType:    protocol.InventoryActionSourceContainer,
+					WindowID:      protocol.Option(int8(protocol.WindowIDOffHand)),
+					InventorySlot: 0,
+					OldItem:       offhand,
+					NewItem:       totemItem,
+				},
+			},
+			TransactionData: &protocol.NormalTransactionData{},
+		}
+		if err := c.WritePacket(tx); err == nil {
+			_ = c.Flush()
+			equipped = true
+		}
+	}
+	if equipped {
 		b.mu.Lock()
 		b.inventory[totemSlot] = offhand
 		b.offhand = totemItem
@@ -565,7 +601,7 @@ func (b *Bot) equipBestArmor(c *minecraft.Conn) {
 		if bestSlot < 0 {
 			continue
 		}
-		if b.moveInventoryToEquipDirect(c, bestSlot, bestItem, protocol.ContainerArmor, byte(armorSlot), curArmor) {
+		if b.equipItemStackOn() && b.moveInventoryToEquip(c, bestSlot, bestItem, protocol.ContainerArmor, byte(armorSlot), curArmor) {
 			b.mu.Lock()
 			b.inventory[bestSlot] = curArmor
 			b.armor[armorSlot] = bestItem
@@ -596,31 +632,30 @@ func (b *Bot) equipBestArmor(c *minecraft.Conn) {
 }
 
 func (b *Bot) moveInventoryToEquip(c *minecraft.Conn, invSlot int, invItem protocol.ItemInstance, dstContainer byte, dstSlot byte, dstItem protocol.ItemInstance) bool {
-	cands := playerSlotCandidates(invSlot)
-	if len(cands) == 0 {
+	if invItem.StackNetworkID == 0 {
 		return false
 	}
-	srcCand := cands[0]
-	if dstItem.Stack.Count == 0 {
-		take := &protocol.TakeStackRequestAction{}
-		take.Count = 1
-		take.Source = stackReqSlotInfo(srcCand.container, srcCand.slot, invItem.StackNetworkID)
-		take.Destination = stackReqSlotInfo(protocol.ContainerCursor, 0, 0)
+	srcContainer, srcSlotID, ok := playerSlotContainer(invSlot)
+	if !ok {
+		return false
+	}
 
-		place := &protocol.PlaceStackRequestAction{}
-		place.Count = 1
-		place.Source = stackReqSlotInfo(protocol.ContainerCursor, 0, invItem.StackNetworkID)
-		place.Destination = stackReqSlotInfo(dstContainer, dstSlot, dstItem.StackNetworkID)
-
-		if ok, _ := b.sendItemStackRequest(c, []protocol.StackRequestAction{take, place}); ok {
-			return true
+	return b.withOpenInventory(c, func() bool {
+		srcInfo := stackReqSlotInfo(srcContainer, srcSlotID, invItem.StackNetworkID)
+		var action protocol.StackRequestAction
+		if dstItem.Stack.Count == 0 {
+			place := &protocol.PlaceStackRequestAction{}
+			place.Count = 1
+			place.Source = srcInfo
+			place.Destination = stackReqSlotInfo(dstContainer, dstSlot, 0)
+			action = place
+		} else {
+			action = &protocol.SwapStackRequestAction{
+				Source:      srcInfo,
+				Destination: stackReqSlotInfo(dstContainer, dstSlot, dstItem.StackNetworkID),
+			}
 		}
-		return false
-	}
-	swap := &protocol.SwapStackRequestAction{
-		Source:      stackReqSlotInfo(srcCand.container, srcCand.slot, invItem.StackNetworkID),
-		Destination: stackReqSlotInfo(dstContainer, dstSlot, dstItem.StackNetworkID),
-	}
-	ok, _ := b.sendItemStackRequest(c, []protocol.StackRequestAction{swap})
-	return ok
+		ok, _ := b.sendItemStackRequest(c, []protocol.StackRequestAction{action})
+		return ok
+	})
 }

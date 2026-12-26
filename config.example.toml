@@ -24,6 +24,8 @@ nearest-player-scan-ticks = 5     # Nearest-player scan interval in 20 Hz ticks
 dedup-bot-reply = true            # Suppress duplicate /me fallback & internal command errors
 palette-load = true               # Load block palette automatically on join
 chunk-load = false                # Load chunk cache automatically on join
+drop-item-mode = "item_stack"     # "item_stack" (ItemStackRequest + legacy fallback) or "legacy" (InventoryTransaction)
+equip-item-mode = "item_stack"    # "item_stack" (ItemStackRequest + hotbar/tx fallback) or "legacy" (hotbar/tx)
 
 [behaviour.pathfinding]
 auto-load = true                  # Auto-load missing palette/chunks on goto

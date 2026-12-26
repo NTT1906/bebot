@@ -54,7 +54,9 @@
     "mining": {
       "timeout_sec": 3.0
     },
+    "_comment_item_modes": "Inventory protocol mode for drop/dropall and auto-armor/totem: \"item_stack\" (ItemStackRequest with legacy fallback) or \"legacy\" (InventoryTransaction / hotbar useItem).",
     "drop_item_mode": "item_stack",
+    "equip_item_mode": "item_stack",
     "rules": {
       "auto_eat": false,
       "auto_respawn": false,
