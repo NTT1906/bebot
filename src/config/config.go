@@ -193,6 +193,22 @@ func DropItemMode(cfg Config) string {
 	}
 }
 
+// DefaultNoteFloorMode is the default notefloor mode ("mono" or "multiple").
+const DefaultNoteFloorMode = "mono"
+
+// NoteFloorMode returns the configured notefloor mode ("mono" or "multiple"),
+// defaulting to DefaultNoteFloorMode when unset or unrecognized.
+func NoteFloorMode(cfg Config) string {
+	switch strings.ToLower(strings.TrimSpace(cfg.Behaviour.NoteFloorMode)) {
+	case "multiple", "multi":
+		return "multiple"
+	case "mono", "":
+		return DefaultNoteFloorMode
+	default:
+		return DefaultNoteFloorMode
+	}
+}
+
 // DebugPacketDumpConfig configures packet-level debug dumping.
 type DebugPacketDumpConfig struct {
 	Text            *bool `json:"text,omitempty" toml:"text,omitempty"`
@@ -200,6 +216,7 @@ type DebugPacketDumpConfig struct {
 	PlayerLocation  *bool `json:"player_location,omitempty" toml:"player-location,omitempty"`
 	LocatorBar      *bool `json:"locator_bar,omitempty" toml:"locator-bar,omitempty"`
 	BlockEvent      *bool `json:"block_event,omitempty" toml:"block-event,omitempty"`
+	Inventory       *bool `json:"inventory,omitempty" toml:"inventory,omitempty"`
 }
 
 // DebugDumpConfig groups debug dump toggles.
@@ -237,6 +254,7 @@ type Config struct {
 		ChunkLoad              *bool             `json:"chunk_load,omitempty" toml:"chunk-load,omitempty"`
 		DropItemMode           string            `json:"drop_item_mode,omitempty" toml:"drop-item-mode,omitempty"`
 		EquipItemMode          string            `json:"equip_item_mode,omitempty" toml:"equip-item-mode,omitempty"`
+		NoteFloorMode          string            `json:"notefloor_mode,omitempty" toml:"notefloor-mode,omitempty"`
 		Pathfinding            PathfindingConfig `json:"pathfinding" toml:"pathfinding"`
 		Mining                 MiningConfig      `json:"mining" toml:"mining"`
 		Rules                  RulesConfig       `json:"rules,omitzero" toml:"rules,omitzero"`
@@ -285,6 +303,15 @@ func DebugDumpPacketTextOn(cfg Config) bool {
 		return false
 	}
 	return *cfg.Debug.Dump.Packet.Text
+}
+
+// DebugDumpPacketInventoryOn reports whether InventoryContent/InventorySlot trace
+// dumps should be emitted in debug mode. Defaults to false.
+func DebugDumpPacketInventoryOn(cfg Config) bool {
+	if cfg.Debug.Dump.Packet.Inventory == nil {
+		return false
+	}
+	return *cfg.Debug.Dump.Packet.Inventory
 }
 
 // DebugDumpPacketSubChunkRequestOn reports whether outgoing SubChunkRequest logs

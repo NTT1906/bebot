@@ -57,6 +57,8 @@
     "_comment_item_modes": "Inventory protocol mode for drop/dropall and auto-armor/totem: \"item_stack\" (ItemStackRequest with legacy fallback) or \"legacy\" (InventoryTransaction / hotbar useItem).",
     "drop_item_mode": "item_stack",
     "equip_item_mode": "item_stack",
+    "_comment_notefloor_mode": "Default NoteFloor instrument mode: \"mono\" (ignores instrument, tunes by pitch only) or \"multiple\" (matches block below each note block).",
+    "notefloor_mode": "mono",
     "rules": {
       "auto_eat": false,
       "auto_respawn": false,
@@ -78,7 +80,8 @@
         "sub_chunk_request": false,
         "player_location": false,
         "locator_bar": false,
-        "block_event": false
+        "block_event": false,
+        "inventory": false
       }
     }
   }

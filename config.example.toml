@@ -79,3 +79,4 @@ sub-chunk-request = false
 player-location = false
 locator-bar = false
 block-event = false
+inventory = false

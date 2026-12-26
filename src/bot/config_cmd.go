@@ -406,6 +406,8 @@ func defaultBoolValue(key string, cfg config.Config) (bool, bool) {
 		return config.DebugDumpPacketLocatorBarOn(cfg), true
 	case "debug.dump.packet.block_event":
 		return config.DebugDumpPacketBlockEventOn(cfg), true
+	case "debug.dump.packet.inventory":
+		return config.DebugDumpPacketInventoryOn(cfg), true
 	default:
 		return false, false
 	}
