@@ -2,11 +2,15 @@ package bot
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"bebot/src/notefloor"
 
+	"github.com/go-gl/mathgl/mgl32"
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 )
@@ -90,5 +94,62 @@ func TestRunNoteFloorTaskGenerationSafety(t *testing.T) {
 	}
 	if !b.stopNoteFloor() {
 		t.Fatalf("expected stopNoteFloor to stop the active second task")
+	}
+}
+
+func TestNoteFloorQueueCommands(t *testing.T) {
+	tmp := t.TempDir()
+	songPath := filepath.Join(tmp, "demo.json")
+	if err := os.WriteFile(songPath, []byte(`{"name":"Demo","tempo_tps":10,"tick_ms":100,"events":[{"tick":0,"pitches":[6]}]}`), 0o600); err != nil {
+		t.Fatalf("write song: %v", err)
+	}
+	var replies []string
+	b := &Bot{
+		fromConsole:   true,
+		testReplyHook: func(msg string) { replies = append(replies, msg) },
+	}
+
+	b.noteFloorCmd([]string{"queue", "add", songPath, "multiple", "unsafe", "12"})
+	b.noteFloorCmd([]string{"queue", "add", songPath, "mono"})
+	if len(b.noteFloorQueue) != 2 {
+		t.Fatalf("expected 2 queued songs, got %d (%v)", len(b.noteFloorQueue), replies)
+	}
+	if b.noteFloorQueue[0].Mode != "multiple" || !b.noteFloorQueue[0].Unsafe || b.noteFloorQueue[0].SpeedTPS != 12 {
+		t.Fatalf("unexpected first queue entry: %+v", b.noteFloorQueue[0])
+	}
+
+	b.noteFloorCmd([]string{"queue", "list"})
+	if len(replies) == 0 || !strings.Contains(replies[len(replies)-1], "Queue (2)") {
+		t.Fatalf("expected queue list reply, got %v", replies)
+	}
+
+	b.noteFloorCmd([]string{"queue", "remove", "1"})
+	if len(b.noteFloorQueue) != 1 || b.noteFloorQueue[0].Mode != "mono" {
+		t.Fatalf("expected mono song remaining after remove, got %+v", b.noteFloorQueue)
+	}
+
+	b.noteFloorCmd([]string{"queue", "clear"})
+	if len(b.noteFloorQueue) != 0 {
+		t.Fatalf("expected empty queue after clear, got %d", len(b.noteFloorQueue))
+	}
+}
+
+func TestPickStandTargetNearAndNoMoveWhenInReach(t *testing.T) {
+	origin := mgl32.Vec3{0, 65.62, 0}
+	near := protocol.BlockPos{2, 64, 0}
+	b := &Bot{pos: origin}
+	moved, ok := b.ensureReachableForNoteBlock(context.Background(), near, origin)
+	if moved || !ok {
+		t.Fatalf("expected no movement when already in reach, got moved=%v ok=%v", moved, ok)
+	}
+
+	far := protocol.BlockPos{10, 64, 0}
+	target := pickStandTargetNear(origin, far, 5.5)
+	eyeAtTarget := mgl32.Vec3{float32(target.X()) + 0.5, float32(target.Y()) + 1.62, float32(target.Z()) + 0.5}
+	if !isPosWithinReach(eyeAtTarget, far, 5.5) {
+		t.Fatalf("expected stand target %v to place %v within reach", target, far)
+	}
+	if target.X() <= 0 || target.X() >= 10 {
+		t.Fatalf("expected stand target between origin and far block, got %v", target)
 	}
 }

@@ -368,11 +368,14 @@ func (b *Bot) startNoteFloorBuild(args []string) {
 		}()
 		time.Sleep(60 * time.Millisecond)
 
+		origin := b.computeNoteFloorOrigin(existing)
+		movedAny := false
 		b.reply(fmt.Sprintf("[NoteFloor] Building %d note block(s) for %s at Y=%d...", totalReq, label, floorY))
 
 		for _, req := range reqs {
 			for c := 0; c < req.count; c++ {
 				if ctx.Err() != nil {
+					b.returnToOriginIfMoved(ctx, origin, movedAny)
 					return
 				}
 				var chosen protocol.BlockPos
@@ -392,11 +395,25 @@ func (b *Bot) startNoteFloorBuild(args []string) {
 					break
 				}
 				if !found {
+					b.returnToOriginIfMoved(ctx, origin, movedAny)
 					b.reply(fmt.Sprintf("[NoteFloor] Build stopped after %d/%d block(s): no more reachable floor spots at Y=%d.",
 						built, totalReq, floorY))
 					return
 				}
+				if moved, ok := b.ensureReachableForNoteBlock(ctx, chosen, origin); ok {
+					movedAny = movedAny || moved
+				} else if ctx.Err() != nil {
+					b.returnToOriginIfMoved(ctx, origin, movedAny)
+					return
+				} else {
+					movedAny = movedAny || moved
+					b.returnToOriginIfMoved(ctx, origin, movedAny)
+					b.reply(fmt.Sprintf("[NoteFloor] Build stopped after %d/%d block(s): could not reach (%d,%d,%d).",
+						built, totalReq, chosen.X(), chosen.Y(), chosen.Z()))
+					return
+				}
 				if err := b.buildNoteBlockSpot(ctx, chosen, req.inst); err != nil {
+					b.returnToOriginIfMoved(ctx, origin, movedAny)
 					b.reply(fmt.Sprintf("[NoteFloor] Build stopped after %d/%d block(s): %v", built, totalReq, err))
 					return
 				}
@@ -406,6 +423,7 @@ func (b *Bot) startNoteFloorBuild(args []string) {
 				built++
 			}
 		}
+		b.returnToOriginIfMoved(ctx, origin, movedAny)
 
 		if refreshed, err := b.scanNoteFloorBlocks(5); err == nil {
 			b.mu.Lock()

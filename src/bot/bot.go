@@ -81,6 +81,13 @@ type player struct {
 	lastSwing                              time.Time
 }
 
+type noteFloorQueueEntry struct {
+	Path     string
+	Mode     string
+	Unsafe   bool
+	SpeedTPS float64
+}
+
 type pendingSay struct {
 	id     uuid.UUID
 	text   string
@@ -154,6 +161,7 @@ type Bot struct {
 	noteFloorDone                chan struct{}
 	noteFloorList                []string
 	noteFloorSeekCh              chan time.Duration
+	noteFloorQueue               []noteFloorQueueEntry
 	containerActive              bool
 	containerOpening             bool
 	containerContentReceived     bool

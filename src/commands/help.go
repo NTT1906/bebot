@@ -578,6 +578,7 @@ Syntax:
   notefloor build <path | dir num | inst count> - build/convert nearby note blocks by breaking & placing blocks from inventory
   notefloor tune <path | dir num> [mono|multiple] [unsafe] - tune floor blocks to song
   notefloor play <path | dir num> [mono|multiple] [unsafe] [tps] [loop] - auto-tune if needed and play song (optional TPS speed & loop)
+  notefloor queue <add|list|play|next|remove|clear> - manage & play a song playlist back-to-back
   notefloor ff <seconds|duration> - fast-forward (or rewind with -sec) currently playing song
   notefloor status / stop - show status or stop playing`,
 }
