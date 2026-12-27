@@ -8,7 +8,7 @@ import (
 
 // ServerProtocol lets gophertunnel speak the exact protocol advertised by the
 // server. This is important for 1.26.x servers: using only the library's
-// default protocol can get through RakNet but fail during the login/start-game
+// default protocol can get through NetherNet transport but fail during the login/start-game
 // handshake.
 type ServerProtocol struct {
 	IDVal      int32

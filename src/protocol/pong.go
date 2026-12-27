@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// ServerPong holds the decoded fields from a RakNet UnconnectedPong response.
+// ServerPong holds the decoded fields from a Bedrock server pong response.
 type ServerPong struct {
 	Edition, MOTD       string
 	ProtocolID          int32
@@ -14,11 +14,11 @@ type ServerPong struct {
 	Players, MaxPlayers int32
 }
 
-// ParseServerPong parses the raw byte payload from RakNet pong into a ServerPong.
+// ParseServerPong parses the raw byte payload from a NetherNet server pong into a ServerPong.
 func ParseServerPong(raw []byte) (ServerPong, error) {
 	parts := strings.Split(string(raw), ";")
 	if len(parts) < 6 {
-		return ServerPong{}, fmt.Errorf("invalid RakNet pong: only %d fields", len(parts))
+		return ServerPong{}, fmt.Errorf("invalid server pong: only %d fields", len(parts))
 	}
 	protocolID, err := strconv.Atoi(parts[2])
 	if err != nil {
