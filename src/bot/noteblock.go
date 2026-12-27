@@ -282,6 +282,21 @@ func (b *Bot) sendNoteBlockClick(pos protocol.BlockPos, flush bool) bool {
 	return true
 }
 
+func (b *Bot) setFacingLookLocked(pos protocol.BlockPos) {
+	cCenter := mgl32.Vec3{float32(pos.X()) + 0.5, float32(pos.Y()) + 0.5, float32(pos.Z()) + 0.5}
+	lookDiff := cCenter.Sub(b.pos)
+	yaw := float32(math.Atan2(float64(-lookDiff.X()), float64(lookDiff.Z())) * 180 / math.Pi)
+	if yaw < 0 {
+		yaw += 360
+	}
+	hDist := math.Sqrt(float64(lookDiff.X()*lookDiff.X() + lookDiff.Z()*lookDiff.Z()))
+	pitch := float32(-math.Atan2(float64(lookDiff.Y()), hDist) * 180 / math.Pi)
+	b.facingYaw = yaw
+	b.facingPitch = pitch
+	b.idleYaw = yaw
+	b.idlePitch = pitch
+}
+
 // queueNoteBlockLeftClick queues StartBreak + AbortBreak inside PlayerAuthInput.BlockActions
 // so the server plays the Note Block without kicking for out-of-band PlayerAction packets.
 func (b *Bot) queueNoteBlockLeftClick(pos protocol.BlockPos, count int) bool {
@@ -293,23 +308,27 @@ func (b *Bot) queueNoteBlockLeftClick(pos protocol.BlockPos, count int) bool {
 		b.mu.Unlock()
 		return false
 	}
-	botPos := b.pos
-	cCenter := mgl32.Vec3{float32(pos.X()) + 0.5, float32(pos.Y()) + 0.5, float32(pos.Z()) + 0.5}
-	lookDiff := cCenter.Sub(botPos)
-	yaw := float32(math.Atan2(float64(-lookDiff.X()), float64(lookDiff.Z())) * 180 / math.Pi)
-	if yaw < 0 {
-		yaw += 360
-	}
-	hDist := math.Sqrt(float64(lookDiff.X()*lookDiff.X() + lookDiff.Z()*lookDiff.Z()))
-	pitch := float32(-math.Atan2(float64(lookDiff.Y()), hDist) * 180 / math.Pi)
-	b.facingYaw = yaw
-	b.facingPitch = pitch
-	b.idleYaw = yaw
-	b.idlePitch = pitch
-
+	b.setFacingLookLocked(pos)
 	for i := 0; i < count; i++ {
 		b.noteLeftQueue = append(b.noteLeftQueue, pos)
 	}
+	b.mu.Unlock()
+	return true
+}
+
+// queueNoteBlockLeftClicks queues a batch of note block left-clicks under a single lock,
+// updating facing direction once toward the last note in the chord.
+func (b *Bot) queueNoteBlockLeftClicks(positions []protocol.BlockPos) bool {
+	if len(positions) == 0 {
+		return true
+	}
+	b.mu.Lock()
+	if b.conn == nil {
+		b.mu.Unlock()
+		return false
+	}
+	b.setFacingLookLocked(positions[len(positions)-1])
+	b.noteLeftQueue = append(b.noteLeftQueue, positions...)
 	b.mu.Unlock()
 	return true
 }
