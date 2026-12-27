@@ -71,10 +71,13 @@ func (b *Bot) breakBlockWait(ctx context.Context, pos protocol.BlockPos) bool {
 		}
 		if name, ok := b.blockNameAt(pos); ok && (name == "" || name == "air") {
 			b.stopBreaking()
+			// Wait a few server ticks so any in-flight PredictDestroyBlock /
+			// UseItemActionBreakBlock / AbortBreak packet finishes on BDS before
+			// placing the replacement block (especially with Haste 255).
 			select {
 			case <-ctx.Done():
 				return false
-			case <-time.After(60 * time.Millisecond):
+			case <-time.After(150 * time.Millisecond):
 			}
 			return true
 		}
@@ -370,6 +373,10 @@ func (b *Bot) startNoteFloorBuild(args []string) {
 
 		origin := b.computeNoteFloorOrigin(existing)
 		movedAny := false
+		builtSpots := make([]struct {
+			pos  protocol.BlockPos
+			inst int
+		}, 0, totalReq)
 		b.reply(fmt.Sprintf("[NoteFloor] Building %d note block(s) for %s at Y=%d...", totalReq, label, floorY))
 
 		for _, req := range reqs {
@@ -420,7 +427,54 @@ func (b *Bot) startNoteFloorBuild(args []string) {
 				existingMap[chosen] = true
 				blockInst[chosen] = req.inst
 				haveByInst[req.inst]++
+				builtSpots = append(builtSpots, struct {
+					pos  protocol.BlockPos
+					inst int
+				}{pos: chosen, inst: req.inst})
 				built++
+			}
+		}
+
+		// Verify and repair any spot whose under-block was wiped by a trailing
+		// Haste break packet or dropped placement so one command finishes cleanly.
+		for pass := 0; pass < 2 && ctx.Err() == nil && len(builtSpots) > 0; pass++ {
+			select {
+			case <-ctx.Done():
+				b.returnToOriginIfMoved(ctx, origin, movedAny)
+				return
+			case <-time.After(150 * time.Millisecond):
+			}
+			var repair []struct {
+				pos  protocol.BlockPos
+				inst int
+			}
+			for _, bs := range builtSpots {
+				under := protocol.BlockPos{bs.pos.X(), bs.pos.Y() - 1, bs.pos.Z()}
+				uName, uKnown := b.blockNameAt(under)
+				if !uKnown || uName == "" || uName == "air" || notefloor.InstrumentFromUnderBlock(uName) != bs.inst {
+					repair = append(repair, bs)
+					continue
+				}
+				if cName, cKnown := b.blockNameAt(bs.pos); !cKnown || (cName != "noteblock" && cName != "note_block") {
+					repair = append(repair, bs)
+				}
+			}
+			if len(repair) == 0 {
+				break
+			}
+			for _, bs := range repair {
+				if ctx.Err() != nil {
+					b.returnToOriginIfMoved(ctx, origin, movedAny)
+					return
+				}
+				if moved, ok := b.ensureReachableForNoteBlock(ctx, bs.pos, origin); ok {
+					movedAny = movedAny || moved
+				}
+				if err := b.buildNoteBlockSpot(ctx, bs.pos, bs.inst); err != nil {
+					b.returnToOriginIfMoved(ctx, origin, movedAny)
+					b.reply(fmt.Sprintf("[NoteFloor] Repair failed at (%d,%d,%d): %v", bs.pos.X(), bs.pos.Y(), bs.pos.Z(), err))
+					return
+				}
 			}
 		}
 		b.returnToOriginIfMoved(ctx, origin, movedAny)
