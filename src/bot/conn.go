@@ -1019,7 +1019,14 @@ func (b *Bot) readPackets(c *minecraft.Conn) error {
 			b.entities[p.EntityUniqueID] = p.EntityType
 			if p.EntityType == "minecraft:fishing_hook" {
 				if ownerID, ok := p.EntityMetadata[protocol.EntityDataKeyOwner]; ok {
-					if id, ok := ownerID.(int64); ok && uint64(id) == b.entityID {
+					var matched bool
+					switch id := ownerID.(type) {
+					case int64:
+						matched = id == b.entityUniqueID || uint64(id) == b.entityID
+					case uint64:
+						matched = int64(id) == b.entityUniqueID || id == b.entityID
+					}
+					if matched {
 						b.fishingHookID = p.EntityRuntimeID
 						if b.autoFish {
 							log.Printf("bebot: registered fishing hook %d\n", b.fishingHookID)
@@ -1048,19 +1055,25 @@ func (b *Bot) readPackets(c *minecraft.Conn) error {
 		case *packet.ActorEvent:
 			if p.EventType == packet.ActorEventFishhookTease || p.EventType == packet.ActorEventFishhookBubble {
 				b.mu.Lock()
-				isOurHook := p.EntityRuntimeID == b.fishingHookID
+				isOurHook := b.fishingHookID != 0 && p.EntityRuntimeID == b.fishingHookID
 				autoFishOn := b.autoFish
+				if isOurHook && autoFishOn {
+					// Clear immediately so a back-to-back Tease/Bubble event doesn't double-reel.
+					b.fishingHookID = 0
+				}
 				b.mu.Unlock()
 				if isOurHook && autoFishOn {
 					log.Println("bebot: fish bit! reeling in...")
-					b.useItemInHand()
+					if b.selectFishingRod() {
+						b.useItemInHand()
+					}
 
 					go func() {
 						time.Sleep(1 * time.Second)
 						b.mu.Lock()
 						autoFishOn := b.autoFish
 						b.mu.Unlock()
-						if autoFishOn {
+						if autoFishOn && b.selectFishingRod() {
 							log.Println("bebot: autofish recasting...")
 							b.useItemInHand()
 						}

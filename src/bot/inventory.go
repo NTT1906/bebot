@@ -27,6 +27,62 @@ func (b *Bot) selectHotbarQuiet(slot byte) {
 	b.selectHotbarInternal(slot, true)
 }
 
+func (b *Bot) selectFishingRod() bool {
+	b.mu.Lock()
+	if b.heldItem.Stack.Count > 0 {
+		name := strings.TrimPrefix(strings.ToLower(b.itemNameLocked(b.heldItem.Stack.ItemType.NetworkID)), "minecraft:")
+		if name == "fishing_rod" {
+			b.mu.Unlock()
+			return true
+		}
+	}
+	for slot := 0; slot < 9 && slot < len(b.inventory); slot++ {
+		it := b.inventory[slot]
+		if it.Stack.Count == 0 {
+			continue
+		}
+		name := strings.TrimPrefix(strings.ToLower(b.itemNameLocked(it.Stack.ItemType.NetworkID)), "minecraft:")
+		if name == "fishing_rod" {
+			b.mu.Unlock()
+			b.selectHotbarQuiet(byte(slot))
+			return true
+		}
+	}
+	c := b.conn
+	srcSlot := -1
+	emptyHotbar := -1
+	for slot := 0; slot < 9 && slot < len(b.inventory); slot++ {
+		if b.inventory[slot].Stack.Count == 0 {
+			emptyHotbar = slot
+			break
+		}
+	}
+	if emptyHotbar < 0 {
+		emptyHotbar = 8
+	}
+	for slot := 9; slot < 36 && slot < len(b.inventory); slot++ {
+		it := b.inventory[slot]
+		if it.Stack.Count == 0 {
+			continue
+		}
+		name := strings.TrimPrefix(strings.ToLower(b.itemNameLocked(it.Stack.ItemType.NetworkID)), "minecraft:")
+		if name == "fishing_rod" {
+			srcSlot = slot
+			break
+		}
+	}
+	b.mu.Unlock()
+
+	if srcSlot < 0 || c == nil {
+		return false
+	}
+	if !b.swapOrMoveSlot(c, srcSlot, emptyHotbar) {
+		return false
+	}
+	b.selectHotbarQuiet(byte(emptyHotbar))
+	return true
+}
+
 func (b *Bot) selectHotbarInternal(slot byte, quiet bool) {
 	b.mu.Lock()
 	c := b.conn

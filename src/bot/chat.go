@@ -861,6 +861,9 @@ func (b *Bot) commandInternal(line string, bypassFocus bool) {
 		if len(p) > 1 {
 			b.autoFish = strings.EqualFold(p[1], "on") || strings.EqualFold(p[1], "true")
 		}
+		if !b.autoFish {
+			b.fishingHookID = 0
+		}
 		state := "off"
 		if b.autoFish {
 			state = "on"
@@ -868,7 +871,11 @@ func (b *Bot) commandInternal(line string, bypassFocus bool) {
 		b.mu.Unlock()
 		b.reply("Auto-fish is now " + state + ".")
 		if state == "on" {
-			b.useItemInHand()
+			if b.selectFishingRod() {
+				b.useItemInHand()
+			} else {
+				b.reply("Auto-fish: no fishing_rod found in inventory.")
+			}
 		}
 	case "eat":
 		b.eatCmd(p[1:])
