@@ -35,6 +35,9 @@ type BotAPI interface {
 	GotoPlayer(target string, cont bool)
 	GotoPos(pos protocol.BlockPos, cont bool)
 	StopPathfind() bool
+
+	StartBundleTest(posA, posB protocol.BlockPos, attempts int)
+	StopBundleTest()
 }
 
 // Handler executes a command given the BotAPI and argument slice (excluding the command name).
@@ -82,5 +85,6 @@ var DefaultRegistry = func() *Registry {
 	r.Register(ConfigCmd, "cfg", "config")
 	r.Register(GotoCmd, "goto", "pathfind")
 	r.Register(StopPathCmd, "stoppath", "cancelpath")
+	r.Register(BundleTestCmd, "bundletest")
 	return r
 }()

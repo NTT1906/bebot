@@ -120,6 +120,14 @@ func (b *Bot) GotoPos(pos protocol.BlockPos, cont bool) {
 // StopPathfind implements commands.BotAPI.
 func (b *Bot) StopPathfind() bool { return b.stopPath() }
 
+// StartBundleTest implements commands.BotAPI.
+func (b *Bot) StartBundleTest(posA, posB protocol.BlockPos, attempts int) {
+	b.startBundleTest(posA, posB, attempts)
+}
+
+// StopBundleTest implements commands.BotAPI.
+func (b *Bot) StopBundleTest() { b.stopBundleTest() }
+
 // Thin forwarding methods for existing internal callers & tests.
 func (b *Bot) TrimMemory() (commands.MemStatsSummary, commands.MemStatsSummary) {
 	return commands.TrimMemory()
@@ -133,6 +141,13 @@ func (b *Bot) inspectCmd(args []string) { commands.InspectCmd(b, args) }
 func (b *Bot) configCmd(args []string)  { commands.ConfigCmd(b, args) }
 func (b *Bot) gotoCmd(args []string)    { commands.GotoCmd(b, args) }
 func (b *Bot) stopPathCmd()             { commands.StopPathCmd(b, nil) }
+func (b *Bot) bundleTestCmd(p []string) {
+	var args []string
+	if len(p) > 1 {
+		args = p[1:]
+	}
+	commands.BundleTestCmd(b, args)
+}
 func (b *Bot) helpCmd(p []string) {
 	var args []string
 	if len(p) > 1 {

@@ -39,6 +39,8 @@ func (s *stubBotAPI) GotoHere(bool)                         {}
 func (s *stubBotAPI) GotoPlayer(string, bool)               {}
 func (s *stubBotAPI) GotoPos(protocol.BlockPos, bool)       {}
 func (s *stubBotAPI) StopPathfind() bool                    { return false }
+func (s *stubBotAPI) StartBundleTest(protocol.BlockPos, protocol.BlockPos, int) {}
+func (s *stubBotAPI) StopBundleTest()                                           {}
 
 func TestDefaultRegistryDispatch(t *testing.T) {
 	stub := &stubBotAPI{}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"strconv"
 	"strings"
 	"time"
 
@@ -22,64 +21,18 @@ import (
 //  3. Log the server's ItemStackResponse status (OK = potential dupe evidence,
 //     rejection = server caught the race).
 //  4. After all attempts (default 50), report how many OKs vs rejections.
-func (b *Bot) bundleTestCmd(p []string) {
-	if len(p) >= 2 && strings.EqualFold(p[1], "stop") {
-		b.mu.Lock()
-		cancel := b.bundleTestCancel
-		b.bundleTestActive = false
-		b.bundleTestCancel = nil
-		b.mu.Unlock()
-		if cancel != nil {
-			cancel()
-		}
-		b.reply("Bundle test stopped.")
-		return
+func (b *Bot) stopBundleTest() {
+	b.mu.Lock()
+	cancel := b.bundleTestCancel
+	b.bundleTestActive = false
+	b.bundleTestCancel = nil
+	b.mu.Unlock()
+	if cancel != nil {
+		cancel()
 	}
+}
 
-	var posA, posB protocol.BlockPos
-	attempts := 50
-
-	if len(p) == 4 || len(p) == 5 {
-		// Single dropper mode: bundletest <x> <y> <z> [attempts]
-		coords := make([]int32, 3)
-		for i := 0; i < 3; i++ {
-			v, err := strconv.Atoi(p[i+1])
-			if err != nil {
-				b.reply(fmt.Sprintf("Invalid coordinate %q: %v", p[i+1], err))
-				return
-			}
-			coords[i] = int32(v)
-		}
-		posA = protocol.BlockPos{coords[0], coords[1], coords[2]}
-		posB = posA
-		if len(p) == 5 {
-			if v, err := strconv.Atoi(p[4]); err == nil && v > 0 {
-				attempts = v
-			}
-		}
-	} else if len(p) >= 7 {
-		// Two dropper mode: bundletest <ax> <ay> <az> <bx> <by> <bz> [attempts]
-		coords := make([]int32, 6)
-		for i := 0; i < 6; i++ {
-			v, err := strconv.Atoi(p[i+1])
-			if err != nil {
-				b.reply(fmt.Sprintf("Invalid coordinate %q: %v", p[i+1], err))
-				return
-			}
-			coords[i] = int32(v)
-		}
-		posA = protocol.BlockPos{coords[0], coords[1], coords[2]}
-		posB = protocol.BlockPos{coords[3], coords[4], coords[5]}
-		if len(p) >= 8 {
-			if v, err := strconv.Atoi(p[7]); err == nil && v > 0 {
-				attempts = v
-			}
-		}
-	} else {
-		b.reply("Usage: bundletest <x> <y> <z> [attempts]  or  bundletest <ax> <ay> <az> <bx> <by> <bz> [attempts]  |  bundletest stop")
-		return
-	}
-
+func (b *Bot) startBundleTest(posA, posB protocol.BlockPos, attempts int) {
 	b.mu.Lock()
 	if b.bundleTestActive {
 		b.mu.Unlock()
