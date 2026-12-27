@@ -755,6 +755,27 @@ func splitReplyLine(line string, maxBytes int) []string {
 	return out
 }
 
+func formatBedTranslation(msg string) string {
+	switch {
+	case strings.Contains(msg, "notSafe"):
+		return "You may not rest now; there are monsters nearby."
+	case strings.Contains(msg, "notValid"):
+		return "Your home bed was missing or obstructed."
+	case strings.Contains(msg, "occupied"):
+		return "This bed is occupied."
+	case strings.Contains(msg, "noSleep"):
+		return "You can sleep only at night and during thunderstorms."
+	case strings.Contains(msg, "tooFar"):
+		return "The bed is too far away."
+	case strings.Contains(msg, "respawnSet"):
+		return "Respawn point set."
+	case strings.Contains(msg, "obstructed"):
+		return "This bed is obstructed."
+	default:
+		return ""
+	}
+}
+
 func (b *Bot) command(line string) {
 	b.commandInternal(line, false)
 }

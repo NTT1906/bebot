@@ -945,3 +945,10 @@ func (b *Bot) handleRespawn(c *minecraft.Conn, p *packet.Respawn) {
 	}
 }
 
+func (b *Bot) debugDumpPacketInventoryOn() bool {
+	b.mu.Lock()
+	on := config.DebugDumpPacketInventoryOn(b.cfg)
+	b.mu.Unlock()
+	return on
+}
+
