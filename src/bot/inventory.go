@@ -27,13 +27,21 @@ func (b *Bot) selectHotbarQuiet(slot byte) {
 	b.selectHotbarInternal(slot, true)
 }
 
-func (b *Bot) selectFishingRod() bool {
+// selectInventoryItem ensures an item matching matchFn is held in the active hotbar slot,
+// checking heldItem first, then hotbar slots 0..8, then swapping from main inventory 9..35.
+func (b *Bot) selectInventoryItem(matchFn func(cleanName string, item protocol.ItemInstance) bool, settleDelay time.Duration) (string, bool) {
 	b.mu.Lock()
+	c := b.conn
+	if c == nil {
+		b.mu.Unlock()
+		return "", false
+	}
 	if b.heldItem.Stack.Count > 0 {
-		name := strings.TrimPrefix(strings.ToLower(b.itemNameLocked(b.heldItem.Stack.ItemType.NetworkID)), "minecraft:")
-		if name == "fishing_rod" {
+		name := b.itemNameLocked(b.heldItem.Stack.ItemType.NetworkID)
+		clean := strings.TrimPrefix(strings.ToLower(name), "minecraft:")
+		if matchFn(clean, b.heldItem) {
 			b.mu.Unlock()
-			return true
+			return clean, true
 		}
 	}
 	for slot := 0; slot < 9 && slot < len(b.inventory); slot++ {
@@ -41,15 +49,20 @@ func (b *Bot) selectFishingRod() bool {
 		if it.Stack.Count == 0 {
 			continue
 		}
-		name := strings.TrimPrefix(strings.ToLower(b.itemNameLocked(it.Stack.ItemType.NetworkID)), "minecraft:")
-		if name == "fishing_rod" {
+		name := b.itemNameLocked(it.Stack.ItemType.NetworkID)
+		clean := strings.TrimPrefix(strings.ToLower(name), "minecraft:")
+		if matchFn(clean, it) {
+			alreadySelected := byte(slot) == b.hotbarSlot
 			b.mu.Unlock()
-			b.selectHotbarQuiet(byte(slot))
-			return true
+			if !alreadySelected {
+				b.selectHotbarQuiet(byte(slot))
+			}
+			return clean, true
 		}
 	}
-	c := b.conn
+
 	srcSlot := -1
+	matchedName := ""
 	emptyHotbar := -1
 	for slot := 0; slot < 9 && slot < len(b.inventory); slot++ {
 		if b.inventory[slot].Stack.Count == 0 {
@@ -65,22 +78,34 @@ func (b *Bot) selectFishingRod() bool {
 		if it.Stack.Count == 0 {
 			continue
 		}
-		name := strings.TrimPrefix(strings.ToLower(b.itemNameLocked(it.Stack.ItemType.NetworkID)), "minecraft:")
-		if name == "fishing_rod" {
+		name := b.itemNameLocked(it.Stack.ItemType.NetworkID)
+		clean := strings.TrimPrefix(strings.ToLower(name), "minecraft:")
+		if matchFn(clean, it) {
 			srcSlot = slot
+			matchedName = clean
 			break
 		}
 	}
 	b.mu.Unlock()
 
-	if srcSlot < 0 || c == nil {
-		return false
+	if srcSlot < 0 {
+		return "", false
 	}
 	if !b.swapOrMoveSlot(c, srcSlot, emptyHotbar) {
-		return false
+		return "", false
 	}
 	b.selectHotbarQuiet(byte(emptyHotbar))
-	return true
+	if settleDelay > 0 {
+		time.Sleep(settleDelay)
+	}
+	return matchedName, true
+}
+
+func (b *Bot) selectFishingRod() bool {
+	_, ok := b.selectInventoryItem(func(clean string, _ protocol.ItemInstance) bool {
+		return clean == "fishing_rod"
+	}, 0)
+	return ok
 }
 
 func (b *Bot) selectHotbarInternal(slot byte, quiet bool) {

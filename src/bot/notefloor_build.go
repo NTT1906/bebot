@@ -91,74 +91,9 @@ func (b *Bot) breakBlockWait(ctx context.Context, pos protocol.BlockPos) bool {
 }
 
 func (b *Bot) selectBlockForBuild(matchFn func(cleanName string) bool) (string, bool) {
-	b.mu.Lock()
-	c := b.conn
-	if c == nil {
-		b.mu.Unlock()
-		return "", false
-	}
-	// Fast path: already holding a matching block.
-	if b.heldItem.Stack.Count > 0 {
-		name := b.itemNameLocked(b.heldItem.Stack.ItemType.NetworkID)
-		clean := strings.TrimPrefix(strings.ToLower(name), "minecraft:")
-		if isPlaceableBlockItem(name, b.heldItem) && matchFn(clean) {
-			b.mu.Unlock()
-			return clean, true
-		}
-	}
-	for slot := 0; slot < 9; slot++ {
-		item := b.inventory[slot]
-		if item.Stack.Count == 0 {
-			continue
-		}
-		name := b.itemNameLocked(item.Stack.ItemType.NetworkID)
-		clean := strings.TrimPrefix(strings.ToLower(name), "minecraft:")
-		if isPlaceableBlockItem(name, item) && matchFn(clean) {
-			alreadySelected := byte(slot) == b.hotbarSlot
-			b.mu.Unlock()
-			if !alreadySelected {
-				b.selectHotbarQuiet(byte(slot))
-			}
-			return clean, true
-		}
-	}
-
-	srcSlot := -1
-	matchedName := ""
-	emptyHotbar := -1
-	for slot := 0; slot < 9; slot++ {
-		if b.inventory[slot].Stack.Count == 0 {
-			emptyHotbar = slot
-			break
-		}
-	}
-	if emptyHotbar < 0 {
-		emptyHotbar = 8
-	}
-	for slot := 9; slot < 36; slot++ {
-		item := b.inventory[slot]
-		if item.Stack.Count == 0 {
-			continue
-		}
-		name := b.itemNameLocked(item.Stack.ItemType.NetworkID)
-		clean := strings.TrimPrefix(strings.ToLower(name), "minecraft:")
-		if isPlaceableBlockItem(name, item) && matchFn(clean) {
-			srcSlot = slot
-			matchedName = clean
-			break
-		}
-	}
-	b.mu.Unlock()
-
-	if srcSlot < 0 {
-		return "", false
-	}
-	if !b.swapOrMoveSlot(c, srcSlot, emptyHotbar) {
-		return "", false
-	}
-	b.selectHotbarQuiet(byte(emptyHotbar))
-	time.Sleep(50 * time.Millisecond)
-	return matchedName, true
+	return b.selectInventoryItem(func(clean string, item protocol.ItemInstance) bool {
+		return isPlaceableBlockItem(clean, item) && matchFn(clean)
+	}, 50*time.Millisecond)
 }
 
 func (b *Bot) placeBlockWithMatch(ctx context.Context, pos protocol.BlockPos, matchFn func(cleanName string) bool, missingDesc string) error {
