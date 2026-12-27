@@ -1,4 +1,4 @@
-package bot
+package commands
 
 import (
 	"fmt"
@@ -561,11 +561,25 @@ Example:
   bebot rejoin`,
 
 	"quit": `§6=== Help: quit / exit ===§r
-Description: Disconnects the bot and terminates the program.
+Description: Disconnects and terminates the program.
 Aliases: exit
 Syntax: quit or exit
 Example:
   bebot quit`,
+
+	"notefloor": `§6=== Help: notefloor ===§r
+Description: Scans a floor of Note Blocks, analyses instruments, auto-tunes (mono or multiple instruments), and plays .nbs or .json songs.
+Syntax:
+  notefloor scan [radius] - scan nearby Note Blocks within reach
+  notefloor set <x1 y1 z1> <x2 y2 z2> - register Note Blocks in a box
+  notefloor mode <mono|multiple> - set default mode (mono ignores instrument; multiple matches block below)
+  notefloor list [dir] - list .nbs/.json songs in a directory (default: song) with numbers
+  notefloor analyse <path | dir num> [scan] - list all instruments, required under-blocks, and pitches (with optional nearby floor scan)
+  notefloor build <path | dir num | inst count> - build/convert nearby note blocks by breaking & placing blocks from inventory
+  notefloor tune <path | dir num> [mono|multiple] [unsafe] - tune floor blocks to song
+  notefloor play <path | dir num> [mono|multiple] [unsafe] [tps] [loop] - auto-tune if needed and play song (optional TPS speed & loop)
+  notefloor ff <seconds|duration> - fast-forward (or rewind with -sec) currently playing song
+  notefloor status / stop - show status or stop playing`,
 }
 
 // aliasMapping maps command aliases to canonical documentation keys
@@ -594,19 +608,6 @@ var aliasMapping = map[string]string{
 	"unsleep":         "wakeup",
 	"slot":            "hotbar",
 	"noteblock":       "note",
-	"notefloor": `§6=== Help: notefloor ===§r
-Description: Scans a floor of Note Blocks, analyses instruments, auto-tunes (mono or multiple instruments), and plays .nbs or .json songs.
-Syntax:
-  notefloor scan [radius] - scan nearby Note Blocks within reach
-  notefloor set <x1 y1 z1> <x2 y2 z2> - register Note Blocks in a box
-  notefloor mode <mono|multiple> - set default mode (mono ignores instrument; multiple matches block below)
-  notefloor list [dir] - list .nbs/.json songs in a directory (default: song) with numbers
-  notefloor analyse <path | dir num> [scan] - list all instruments, required under-blocks, and pitches (with optional nearby floor scan)
-  notefloor build <path | dir num | inst count> - build/convert nearby note blocks by breaking & placing blocks from inventory
-  notefloor tune <path | dir num> [mono|multiple] [unsafe] - tune floor blocks to song
-  notefloor play <path | dir num> [mono|multiple] [unsafe] [tps] [loop] - auto-tune if needed and play song (optional TPS speed & loop)
-  notefloor ff <seconds|duration> - fast-forward (or rewind with -sec) currently playing song
-  notefloor status / stop - show status or stop playing`,
 	"loopdrop":        "droploop",
 	"stopdrop":        "stopdroploop",
 	"stoploopdrop":    "stopdroploop",
@@ -642,7 +643,8 @@ func getCommandHelp(cmd string) (string, bool) {
 	return doc, ok
 }
 
-func (b *Bot) helpCmd(p []string) {
+// HelpCmd displays the paginated help overview or detailed help for a specific command.
+func HelpCmd(api BotAPI, args []string) {
 	pages := [][]string{
 		{
 			"§6--- Bebot Help [1/4: Movement & Camera] ---§r",
@@ -725,63 +727,59 @@ func (b *Bot) helpCmd(p []string) {
 		},
 	}
 
-	if len(p) >= 2 {
-		arg := strings.ToLower(p[1])
+	if len(args) >= 1 {
+		arg := strings.ToLower(args[0])
 		switch arg {
 		case "1", "move", "movement":
-			b.reply(strings.Join(pages[0], "\n"))
+			api.Reply(strings.Join(pages[0], "\n"))
 			return
 		case "2", "mining":
-			b.reply(strings.Join(pages[1], "\n"))
+			api.Reply(strings.Join(pages[1], "\n"))
 			return
 		case "3", "inv", "inventory", "item", "items":
-			b.reply(strings.Join(pages[2], "\n"))
+			api.Reply(strings.Join(pages[2], "\n"))
 			return
 		case "4", "util", "utility", "combat", "misc":
-			b.reply(strings.Join(pages[3], "\n"))
+			api.Reply(strings.Join(pages[3], "\n"))
 			return
 		case "all":
 			go func() {
 				for _, page := range pages {
-					b.reply(strings.Join(page, "\n"))
+					api.Reply(strings.Join(page, "\n"))
 				}
 			}()
 			return
 		default:
-			// Check if integer page number
 			if n, err := strconv.Atoi(arg); err == nil && n >= 1 && n <= len(pages) {
-				b.reply(strings.Join(pages[n-1], "\n"))
+				api.Reply(strings.Join(pages[n-1], "\n"))
 				return
 			}
 
-			// Check detailed command help
 			if doc, ok := getCommandHelp(arg); ok {
-				b.reply(doc)
+				api.Reply(doc)
 				return
 			}
 
-			// If two words like "mine air" or "mine timeout"
-			if len(p) >= 3 {
-				combined := arg + " " + strings.ToLower(p[2])
+			if len(args) >= 2 {
+				combined := arg + " " + strings.ToLower(args[1])
 				if combined == "mine air" {
 					if doc, ok := getCommandHelp("air"); ok {
-						b.reply(doc)
+						api.Reply(doc)
 						return
 					}
 				}
 				if combined == "mine timeout" {
 					if doc, ok := getCommandHelp("minetimeout"); ok {
-						b.reply(doc)
+						api.Reply(doc)
 						return
 					}
 				}
 			}
 
-			b.reply(fmt.Sprintf("Unknown command '%s'. Type 'bebot help' for command list.", p[1]))
+			api.Reply(fmt.Sprintf("Unknown command '%s'. Type 'bebot help' for command list.", args[0]))
 			return
 		}
 	}
 
-	// Default: show Page 1
-	b.reply(strings.Join(pages[0], "\n"))
+	api.Reply(strings.Join(pages[0], "\n"))
 }

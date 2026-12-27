@@ -1,4 +1,4 @@
-package bot
+package commands
 
 import (
 	"fmt"
@@ -10,12 +10,12 @@ import (
 
 // MemStatsSummary holds key metrics from runtime.MemStats.
 type MemStatsSummary struct {
-	Alloc     uint64
+	Alloc      uint64
 	TotalAlloc uint64
-	Sys       uint64
-	HeapInuse uint64
-	HeapIdle  uint64
-	NumGC     uint32
+	Sys        uint64
+	HeapInuse  uint64
+	HeapIdle   uint64
+	NumGC      uint32
 }
 
 // GetMemStats returns a snapshot of the current Go runtime memory stats.
@@ -33,7 +33,7 @@ func GetMemStats() MemStatsSummary {
 }
 
 // TrimMemory forces garbage collection and returns unneeded virtual memory back to the OS.
-func (b *Bot) TrimMemory() (before, after MemStatsSummary) {
+func TrimMemory() (before, after MemStatsSummary) {
 	before = GetMemStats()
 	runtime.GC()
 	debug.FreeOSMemory()
@@ -48,8 +48,8 @@ func (b *Bot) TrimMemory() (before, after MemStatsSummary) {
 	return before, after
 }
 
-// showMemStats replies with current detailed memory stats.
-func (b *Bot) showMemStats() {
+// ShowMemStats replies with current detailed memory stats.
+func ShowMemStats(api BotAPI) {
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
 
@@ -65,18 +65,18 @@ func (b *Bot) showMemStats() {
 		fmt.Sprintf("Heap InUse: %.2f MB | Idle: %.2f MB (Released: %.2f MB)", inUseMB, idleMB, releasedMB),
 		fmt.Sprintf("Goroutines: %d | GC Cycles: %d", runtime.NumGoroutine(), m.NumGC),
 	}
-	b.reply(strings.Join(lines, "\n"))
+	api.Reply(strings.Join(lines, "\n"))
 }
 
-// execTrimMemory executes memory trim and replies with the outcome.
-func (b *Bot) execTrimMemory() {
-	before, after := b.TrimMemory()
+// ExecTrimMemory executes memory trim and replies with the outcome.
+func ExecTrimMemory(api BotAPI) {
+	before, after := TrimMemory()
 	freedMB := float64(int64(before.Alloc)-int64(after.Alloc)) / (1024 * 1024)
 	if freedMB < 0 {
 		freedMB = 0
 	}
 
-	b.reply(fmt.Sprintf("[Memory] Trim completed: Alloc %.2f MB -> %.2f MB | Sys %.2f MB -> %.2f MB | HeapInuse %.2f MB -> %.2f MB (freed ~%.2f MB heap).",
+	api.Reply(fmt.Sprintf("[Memory] Trim completed: Alloc %.2f MB -> %.2f MB | Sys %.2f MB -> %.2f MB | HeapInuse %.2f MB -> %.2f MB (freed ~%.2f MB heap).",
 		float64(before.Alloc)/(1024*1024), float64(after.Alloc)/(1024*1024),
 		float64(before.Sys)/(1024*1024), float64(after.Sys)/(1024*1024),
 		float64(before.HeapInuse)/(1024*1024), float64(after.HeapInuse)/(1024*1024),
@@ -84,17 +84,17 @@ func (b *Bot) execTrimMemory() {
 	))
 }
 
-// memCmd handles in-game and console commands: "trim", "gc", "memory", "memtrim".
-func (b *Bot) memCmd(args []string) {
+// MemCmd handles in-game and console commands: "trim", "gc", "memory", "memtrim".
+func MemCmd(api BotAPI, args []string) {
 	if len(args) > 0 {
 		if strings.EqualFold(args[0], "stats") || strings.EqualFold(args[0], "status") || strings.EqualFold(args[0], "info") {
-			b.showMemStats()
+			ShowMemStats(api)
 			return
 		}
 		if strings.EqualFold(args[0], "trim") {
-			b.execTrimMemory()
+			ExecTrimMemory(api)
 			return
 		}
 	}
-	b.execTrimMemory()
+	ExecTrimMemory(api)
 }

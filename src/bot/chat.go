@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode"
 
+	"bebot/src/commands"
 	"bebot/src/config"
 
 	"github.com/go-gl/mathgl/mgl32"
@@ -775,6 +776,9 @@ func (b *Bot) commandInternal(line string, bypassFocus bool) {
 	}
 	cmdName := strings.ToLower(p[0])
 	if !bypassFocus && b.shouldIgnoreCommandDueToFocus(cmdName) {
+		return
+	}
+	if commands.DefaultRegistry.Dispatch(b, cmdName, p[1:]) {
 		return
 	}
 	switch cmdName {
