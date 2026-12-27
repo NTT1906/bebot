@@ -691,9 +691,14 @@ func (b *Bot) moveTick(c *minecraft.Conn, jump bool) protocol.InputFlags {
 		if timeoutTicks < 1 {
 			timeoutTicks = 1
 		}
+		maxTicks := b.getBreakDurationLocked()
+		breakAnim := b.breakAnimation
+		hotbarSlot := b.hotbarSlot
+		heldItem := b.heldItem
+		gameMode := b.gameMode
+		entityID := b.entityID
 		b.mu.Unlock()
 
-		maxTicks := b.getBreakDuration()
 		if timeoutTicks <= maxTicks {
 			timeoutTicks = maxTicks + 4
 		}
@@ -727,9 +732,7 @@ func (b *Bot) moveTick(c *minecraft.Conn, jump bool) protocol.InputFlags {
 			b.mu.Unlock()
 		} else {
 			if ticks == 0 {
-				b.mu.Lock()
-				mineSwing = b.breakAnimation
-				b.mu.Unlock()
+				mineSwing = breakAnim
 				actions = append(actions,
 					protocol.PlayerBlockAction{Action: int32(protocol.PlayerActionStartBreak), BlockPos: *bt, Face: btFace},
 				)
@@ -748,13 +751,13 @@ func (b *Bot) moveTick(c *minecraft.Conn, jump bool) protocol.InputFlags {
 						ActionType:    protocol.UseItemActionBreakBlock,
 						BlockPosition: *bt,
 						BlockFace:     btFace,
-						HotBarSlot:    int32(b.hotbarSlot),
-						HeldItem:      b.heldItem,
+						HotBarSlot:    int32(hotbarSlot),
+						HeldItem:      heldItem,
 					},
 				})
-				if b.gameMode == 1 || b.gameMode == 4 {
+				if gameMode == 1 || gameMode == 4 {
 					_ = c.WritePacket(&packet.PlayerAction{
-						EntityRuntimeID: b.entityID,
+						EntityRuntimeID: entityID,
 						ActionType:      protocol.PlayerActionCreativePlayerDestroyBlock,
 						BlockPosition:   *bt,
 						ResultPosition:  *bt,
