@@ -381,10 +381,6 @@ func (b *Bot) startNoteFloorBuild(args []string) {
 
 		for _, req := range reqs {
 			for c := 0; c < req.count; c++ {
-				if ctx.Err() != nil {
-					b.returnToOriginIfMoved(ctx, origin, movedAny)
-					return
-				}
 				var chosen protocol.BlockPos
 				found := false
 				for spotIdx < len(spots) {
@@ -402,26 +398,8 @@ func (b *Bot) startNoteFloorBuild(args []string) {
 					break
 				}
 				if !found {
-					b.returnToOriginIfMoved(ctx, origin, movedAny)
 					b.reply(fmt.Sprintf("[NoteFloor] Build stopped after %d/%d block(s): no more reachable floor spots at Y=%d.",
-						built, totalReq, floorY))
-					return
-				}
-				if moved, ok := b.ensureReachableForNoteBlock(ctx, chosen, origin); ok {
-					movedAny = movedAny || moved
-				} else if ctx.Err() != nil {
-					b.returnToOriginIfMoved(ctx, origin, movedAny)
-					return
-				} else {
-					movedAny = movedAny || moved
-					b.returnToOriginIfMoved(ctx, origin, movedAny)
-					b.reply(fmt.Sprintf("[NoteFloor] Build stopped after %d/%d block(s): could not reach (%d,%d,%d).",
-						built, totalReq, chosen.X(), chosen.Y(), chosen.Z()))
-					return
-				}
-				if err := b.buildNoteBlockSpot(ctx, chosen, req.inst); err != nil {
-					b.returnToOriginIfMoved(ctx, origin, movedAny)
-					b.reply(fmt.Sprintf("[NoteFloor] Build stopped after %d/%d block(s): %v", built, totalReq, err))
+						len(builtSpots), totalReq, floorY))
 					return
 				}
 				existingMap[chosen] = true
@@ -431,18 +409,105 @@ func (b *Bot) startNoteFloorBuild(args []string) {
 					pos  protocol.BlockPos
 					inst int
 				}{pos: chosen, inst: req.inst})
-				built++
 			}
 		}
 
-		// Verify and repair any spot whose under-block was wiped by a trailing
-		// Haste break packet or dropped placement so one command finishes cleanly.
+		// Phase 1: break all obstructing/mismatched blocks first so Haste 255
+		// break packets can never race with subsequent placements.
+		brokeAny := false
+		for _, bs := range builtSpots {
+			if ctx.Err() != nil {
+				b.returnToOriginIfMoved(ctx, origin, movedAny)
+				return
+			}
+			above := protocol.BlockPos{bs.pos.X(), bs.pos.Y() + 1, bs.pos.Z()}
+			under := protocol.BlockPos{bs.pos.X(), bs.pos.Y() - 1, bs.pos.Z()}
+			aboveSolid := false
+			if name, ok := b.blockNameAt(above); ok && name != "" && name != "air" {
+				aboveSolid = true
+			}
+			underName, underKnown := b.blockNameAt(under)
+			needUnderBreak := underKnown && underName != "" && underName != "air" && notefloor.InstrumentFromUnderBlock(underName) != bs.inst
+			curName, curKnown := b.blockNameAt(bs.pos)
+			needPosBreak := curKnown && curName != "" && curName != "air" && curName != "noteblock" && curName != "note_block"
+			if !aboveSolid && !needUnderBreak && !needPosBreak {
+				continue
+			}
+			if moved, ok := b.ensureReachableForNoteBlock(ctx, bs.pos, origin); ok {
+				movedAny = movedAny || moved
+			} else if ctx.Err() != nil {
+				b.returnToOriginIfMoved(ctx, origin, movedAny)
+				return
+			}
+			if aboveSolid {
+				if !b.breakBlockWait(ctx, above) {
+					b.returnToOriginIfMoved(ctx, origin, movedAny)
+					b.reply(fmt.Sprintf("[NoteFloor] Build stopped: failed clearing block above (%d,%d,%d).", above.X(), above.Y(), above.Z()))
+					return
+				}
+				brokeAny = true
+			}
+			if needPosBreak {
+				if !b.breakBlockWait(ctx, bs.pos) {
+					b.returnToOriginIfMoved(ctx, origin, movedAny)
+					b.reply(fmt.Sprintf("[NoteFloor] Build stopped: failed breaking (%d,%d,%d).", bs.pos.X(), bs.pos.Y(), bs.pos.Z()))
+					return
+				}
+				brokeAny = true
+			}
+			if needUnderBreak {
+				if !b.breakBlockWait(ctx, under) {
+					b.returnToOriginIfMoved(ctx, origin, movedAny)
+					b.reply(fmt.Sprintf("[NoteFloor] Build stopped: failed breaking under-block (%d,%d,%d).", under.X(), under.Y(), under.Z()))
+					return
+				}
+				brokeAny = true
+			}
+		}
+
+		// Settle once after all breaks finish so no trailing break packet hits a newly placed block.
+		if brokeAny {
+			select {
+			case <-ctx.Done():
+				b.returnToOriginIfMoved(ctx, origin, movedAny)
+				return
+			case <-time.After(250 * time.Millisecond):
+			}
+		}
+
+		// Phase 2: place all new under-blocks and any missing note blocks.
+		for _, bs := range builtSpots {
+			if ctx.Err() != nil {
+				b.returnToOriginIfMoved(ctx, origin, movedAny)
+				return
+			}
+			if moved, ok := b.ensureReachableForNoteBlock(ctx, bs.pos, origin); ok {
+				movedAny = movedAny || moved
+			} else if ctx.Err() != nil {
+				b.returnToOriginIfMoved(ctx, origin, movedAny)
+				return
+			} else {
+				movedAny = movedAny || moved
+				b.returnToOriginIfMoved(ctx, origin, movedAny)
+				b.reply(fmt.Sprintf("[NoteFloor] Build stopped after %d/%d block(s): could not reach (%d,%d,%d).",
+					built, totalReq, bs.pos.X(), bs.pos.Y(), bs.pos.Z()))
+				return
+			}
+			if err := b.buildNoteBlockSpot(ctx, bs.pos, bs.inst); err != nil {
+				b.returnToOriginIfMoved(ctx, origin, movedAny)
+				b.reply(fmt.Sprintf("[NoteFloor] Build stopped after %d/%d block(s): %v", built, totalReq, err))
+				return
+			}
+			built++
+		}
+
+		// Phase 3: verify and repair any spot whose under-block or note block reverted.
 		for pass := 0; pass < 2 && ctx.Err() == nil && len(builtSpots) > 0; pass++ {
 			select {
 			case <-ctx.Done():
 				b.returnToOriginIfMoved(ctx, origin, movedAny)
 				return
-			case <-time.After(150 * time.Millisecond):
+			case <-time.After(200 * time.Millisecond):
 			}
 			var repair []struct {
 				pos  protocol.BlockPos
@@ -462,6 +527,7 @@ func (b *Bot) startNoteFloorBuild(args []string) {
 			if len(repair) == 0 {
 				break
 			}
+			b.reply(fmt.Sprintf("[NoteFloor] Repairing %d block(s) (pass %d)...", len(repair), pass+1))
 			for _, bs := range repair {
 				if ctx.Err() != nil {
 					b.returnToOriginIfMoved(ctx, origin, movedAny)
