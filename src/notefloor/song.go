@@ -1,4 +1,4 @@
-package bot
+package notefloor
 
 import (
 	"bytes"
@@ -14,28 +14,32 @@ import (
 	"strings"
 )
 
-type noteFloorNote struct {
+// Note represents a single instrument + pitch (0..24) in a song.
+type Note struct {
 	Inst  int `json:"inst"`
 	Pitch int `json:"pitch"`
 }
 
-type noteFloorEvent struct {
-	Tick    int             `json:"tick"`
-	Pitches []int           `json:"pitches"`
-	Notes   []noteFloorNote `json:"notes,omitempty"`
+// Event represents all notes triggered on a given song tick.
+type Event struct {
+	Tick    int    `json:"tick"`
+	Pitches []int  `json:"pitches"`
+	Notes   []Note `json:"notes,omitempty"`
 }
 
-type noteFloorSong struct {
-	Name        string           `json:"name"`
-	Author      string           `json:"author"`
-	TempoTPS    float64          `json:"tempo_tps"`
-	TickMs      int              `json:"tick_ms"`
-	UsedPitches []int            `json:"used_pitches"`
-	UsedNotes   []noteFloorNote  `json:"used_notes,omitempty"`
-	Events      []noteFloorEvent `json:"events"`
+// Song holds parsed .nbs or .json noteblock song data.
+type Song struct {
+	Name        string  `json:"name"`
+	Author      string  `json:"author"`
+	TempoTPS    float64 `json:"tempo_tps"`
+	TickMs      int     `json:"tick_ms"`
+	UsedPitches []int   `json:"used_pitches"`
+	UsedNotes   []Note  `json:"used_notes,omitempty"`
+	Events      []Event `json:"events"`
 }
 
-func noteKey(inst, pitch int) uint32 {
+// NoteKey packs an instrument ID and pitch into a uint32 map key.
+func NoteKey(inst, pitch int) uint32 {
 	return (uint32(inst&0xffff) << 16) | uint32(pitch&0xffff)
 }
 
@@ -61,23 +65,25 @@ var nbsInstrumentInfo = []struct {
 	{"pling", "glowstone"},
 }
 
-func noteInstrumentName(inst int) string {
+// InstrumentName returns the human-readable name for a vanilla/custom instrument ID.
+func InstrumentName(inst int) string {
 	if inst >= 0 && inst < len(nbsInstrumentInfo) {
 		return nbsInstrumentInfo[inst].name
 	}
 	return fmt.Sprintf("custom_%d", inst)
 }
 
-func noteInstrumentUnderBlock(inst int) string {
+// InstrumentUnderBlock returns the block type required beneath a Note Block for inst.
+func InstrumentUnderBlock(inst int) string {
 	if inst >= 0 && inst < len(nbsInstrumentInfo) {
 		return nbsInstrumentInfo[inst].underBlock
 	}
 	return "unknown"
 }
 
-// noteblockInstrumentFromUnderBlock maps the block directly beneath a noteblock
+// InstrumentFromUnderBlock maps the block directly beneath a noteblock
 // to its NBS/Bedrock instrument ID (0..15).
-func noteblockInstrumentFromUnderBlock(blockName string) int {
+func InstrumentFromUnderBlock(blockName string) int {
 	b := strings.ToLower(strings.TrimPrefix(blockName, "minecraft:"))
 	switch {
 	case b == "", b == "air":
@@ -127,17 +133,76 @@ func noteblockInstrumentFromUnderBlock(blockName string) int {
 	}
 }
 
-func loadNoteFloorSong(path string) (noteFloorSong, error) {
+// ParseInstrumentArg parses a numeric ID (0..15), instrument name, or under-block alias.
+func ParseInstrumentArg(raw string) (int, bool) {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if n, err := strconv.Atoi(s); err == nil {
+		if n >= 0 && n <= 15 {
+			return n, true
+		}
+		return 0, false
+	}
+	for i := 0; i <= 15; i++ {
+		if strings.EqualFold(InstrumentName(i), s) {
+			return i, true
+		}
+	}
+	switch s {
+	case "wood", "planks":
+		return 1, true
+	case "stone":
+		return 2, true
+	case "sand", "gravel":
+		return 3, true
+	case "glass":
+		return 4, true
+	case "wool":
+		return 5, true
+	case "clay":
+		return 6, true
+	case "gold", "gold_block":
+		return 7, true
+	case "ice", "packed_ice", "blue_ice":
+		return 8, true
+	case "bone", "bone_block":
+		return 9, true
+	case "iron", "iron_block":
+		return 10, true
+	case "soul_sand":
+		return 11, true
+	case "pumpkin":
+		return 12, true
+	case "emerald", "emerald_block":
+		return 13, true
+	case "hay", "hay_block":
+		return 14, true
+	case "glowstone":
+		return 15, true
+	}
+	return 0, false
+}
+
+// IsGravityBlock reports whether cleanName is a gravity-affected block needing support underneath.
+func IsGravityBlock(cleanName string) bool {
+	b := strings.TrimPrefix(strings.ToLower(cleanName), "minecraft:")
+	if b == "soul_sand" || b == "sandstone" || b == "red_sandstone" || strings.HasPrefix(b, "smooth_sandstone") || strings.HasPrefix(b, "chiseled_sandstone") || strings.HasPrefix(b, "cut_sandstone") {
+		return false
+	}
+	return b == "sand" || b == "red_sand" || b == "gravel" || strings.Contains(b, "concrete_powder")
+}
+
+// LoadSong loads a .nbs or .json noteblock song from disk.
+func LoadSong(path string) (Song, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return noteFloorSong{}, err
+		return Song{}, err
 	}
 	if strings.HasSuffix(strings.ToLower(strings.TrimSpace(path)), ".nbs") {
-		return parseNBSSong(data, path)
+		return ParseNBSSong(data, path)
 	}
-	var song noteFloorSong
+	var song Song
 	if err := json.Unmarshal(data, &song); err != nil {
-		return noteFloorSong{}, err
+		return Song{}, err
 	}
 	if song.TickMs <= 0 {
 		if song.TempoTPS > 0 {
@@ -165,11 +230,11 @@ func loadNoteFloorSong(path string) (noteFloorSong, error) {
 			ev := &song.Events[i]
 			if len(ev.Notes) == 0 {
 				for _, p := range ev.Pitches {
-					ev.Notes = append(ev.Notes, noteFloorNote{Inst: 0, Pitch: p})
+					ev.Notes = append(ev.Notes, Note{Inst: 0, Pitch: p})
 				}
 			}
 			for _, n := range ev.Notes {
-				k := noteKey(n.Inst, n.Pitch)
+				k := NoteKey(n.Inst, n.Pitch)
 				if !seenN[k] {
 					seenN[k] = true
 					song.UsedNotes = append(song.UsedNotes, n)
@@ -186,7 +251,8 @@ func loadNoteFloorSong(path string) (noteFloorSong, error) {
 	return song, nil
 }
 
-func foldNBSKeyToPitch(key int) int {
+// FoldNBSKeyToPitch wraps an NBS key (33..57 = F#3..F#5) into Minecraft's 0..24 pitch range.
+func FoldNBSKeyToPitch(key int) int {
 	p := key - 33
 	for p < 0 {
 		p += 12
@@ -197,7 +263,9 @@ func foldNBSKeyToPitch(key int) int {
 	return p
 }
 
-func parseNBSSong(data []byte, path string) (noteFloorSong, error) {
+// ParseNBSSong decodes an OpenNoteBlockStudio (.nbs) binary file into a Song,
+// skipping silent (velocity == 0) notes and muted/zero-volume layers.
+func ParseNBSSong(data []byte, path string) (Song, error) {
 	r := bytes.NewReader(data)
 	readU8 := func() (uint8, error) {
 		var v uint8
@@ -236,51 +304,51 @@ func parseNBSSong(data []byte, path string) (noteFloorSong, error) {
 
 	first, err := readI16()
 	if err != nil {
-		return noteFloorSong{}, err
+		return Song{}, err
 	}
 	var version uint8
 	var layerCount uint16
 	if first == 0 {
 		version, err = readU8()
 		if err != nil {
-			return noteFloorSong{}, err
+			return Song{}, err
 		}
 		if _, err := readU8(); err != nil {
-			return noteFloorSong{}, err
+			return Song{}, err
 		}
 		if version >= 3 {
 			if _, err := readU16(); err != nil {
-				return noteFloorSong{}, err
+				return Song{}, err
 			}
 		}
 		layerCount, err = readU16()
 		if err != nil {
-			return noteFloorSong{}, err
+			return Song{}, err
 		}
 	} else {
 		layerCount, err = readU16()
 		if err != nil {
-			return noteFloorSong{}, err
+			return Song{}, err
 		}
 	}
 
 	name, err := readStr()
 	if err != nil {
-		return noteFloorSong{}, err
+		return Song{}, err
 	}
 	author, err := readStr()
 	if err != nil {
-		return noteFloorSong{}, err
+		return Song{}, err
 	}
 	if _, err := readStr(); err != nil {
-		return noteFloorSong{}, err
+		return Song{}, err
 	}
 	if _, err := readStr(); err != nil {
-		return noteFloorSong{}, err
+		return Song{}, err
 	}
 	tempoRaw, err := readU16()
 	if err != nil {
-		return noteFloorSong{}, err
+		return Song{}, err
 	}
 	tempoTPS := float64(tempoRaw) / 100.0
 	if tempoTPS < 0.25 {
@@ -293,26 +361,26 @@ func parseNBSSong(data []byte, path string) (noteFloorSong, error) {
 
 	for i := 0; i < 3; i++ {
 		if _, err := readU8(); err != nil {
-			return noteFloorSong{}, err
+			return Song{}, err
 		}
 	}
 	for i := 0; i < 5; i++ {
 		if _, err := readI32(); err != nil {
-			return noteFloorSong{}, err
+			return Song{}, err
 		}
 	}
 	if _, err := readStr(); err != nil {
-		return noteFloorSong{}, err
+		return Song{}, err
 	}
 	if version >= 4 {
 		if _, err := readU8(); err != nil {
-			return noteFloorSong{}, err
+			return Song{}, err
 		}
 		if _, err := readU8(); err != nil {
-			return noteFloorSong{}, err
+			return Song{}, err
 		}
 		if _, err := readU16(); err != nil {
-			return noteFloorSong{}, err
+			return Song{}, err
 		}
 	}
 
@@ -328,7 +396,7 @@ func parseNBSSong(data []byte, path string) (noteFloorSong, error) {
 	for {
 		tickJump, err := readU16()
 		if err != nil {
-			return noteFloorSong{}, err
+			return Song{}, err
 		}
 		if tickJump == 0 {
 			break
@@ -339,7 +407,7 @@ func parseNBSSong(data []byte, path string) (noteFloorSong, error) {
 		for {
 			layerJump, err := readU16()
 			if err != nil {
-				return noteFloorSong{}, err
+				return Song{}, err
 			}
 			if layerJump == 0 {
 				break
@@ -347,23 +415,23 @@ func parseNBSSong(data []byte, path string) (noteFloorSong, error) {
 			layer += int(layerJump)
 			instU8, err := readU8()
 			if err != nil {
-				return noteFloorSong{}, err
+				return Song{}, err
 			}
 			key, err := readU8()
 			if err != nil {
-				return noteFloorSong{}, err
+				return Song{}, err
 			}
 			velocity := uint8(100)
 			if version >= 4 {
 				velocity, err = readU8()
 				if err != nil {
-					return noteFloorSong{}, err
+					return Song{}, err
 				}
 				if _, err := readU8(); err != nil {
-					return noteFloorSong{}, err
+					return Song{}, err
 				}
 				if _, err := readI16(); err != nil {
-					return noteFloorSong{}, err
+					return Song{}, err
 				}
 			}
 			if velocity == 0 {
@@ -374,7 +442,7 @@ func parseNBSSong(data []byte, path string) (noteFloorSong, error) {
 				tick:  tick,
 				layer: layer,
 				inst:  int(instU8),
-				pitch: foldNBSKeyToPitch(int(key)),
+				pitch: FoldNBSKeyToPitch(int(key)),
 			})
 		}
 	}
@@ -416,10 +484,10 @@ func parseNBSSong(data []byte, path string) (noteFloorSong, error) {
 
 	tickPitches := make(map[int][]int)
 	tickSeen := make(map[int]map[int]bool)
-	tickNotes := make(map[int][]noteFloorNote)
+	tickNotes := make(map[int][]Note)
 	tickNoteSeen := make(map[int]map[uint32]bool)
 	usedSet := make(map[int]bool)
-	usedNoteSet := make(map[uint32]noteFloorNote)
+	usedNoteSet := make(map[uint32]Note)
 
 	for _, rn := range rawNotes {
 		if rn.layer >= 0 && rn.layer < len(layers) {
@@ -429,8 +497,8 @@ func parseNBSSong(data []byte, path string) (noteFloorSong, error) {
 			}
 		}
 		usedSet[rn.pitch] = true
-		nk := noteKey(rn.inst, rn.pitch)
-		noteObj := noteFloorNote{Inst: rn.inst, Pitch: rn.pitch}
+		nk := NoteKey(rn.inst, rn.pitch)
+		noteObj := Note{Inst: rn.inst, Pitch: rn.pitch}
 		usedNoteSet[nk] = noteObj
 
 		if tickSeen[rn.tick] == nil {
@@ -456,7 +524,7 @@ func parseNBSSong(data []byte, path string) (noteFloorSong, error) {
 	}
 	sort.Ints(ticks)
 
-	events := make([]noteFloorEvent, 0, len(ticks))
+	events := make([]Event, 0, len(ticks))
 	for _, t := range ticks {
 		ps := tickPitches[t]
 		sort.Ints(ps)
@@ -467,7 +535,7 @@ func parseNBSSong(data []byte, path string) (noteFloorSong, error) {
 			}
 			return ns[i].Pitch < ns[j].Pitch
 		})
-		events = append(events, noteFloorEvent{Tick: t, Pitches: ps, Notes: ns})
+		events = append(events, Event{Tick: t, Pitches: ps, Notes: ns})
 	}
 
 	used := make([]int, 0, len(usedSet))
@@ -476,7 +544,7 @@ func parseNBSSong(data []byte, path string) (noteFloorSong, error) {
 	}
 	sort.Ints(used)
 
-	usedNotes := make([]noteFloorNote, 0, len(usedNoteSet))
+	usedNotes := make([]Note, 0, len(usedNoteSet))
 	for _, n := range usedNoteSet {
 		usedNotes = append(usedNotes, n)
 	}
@@ -491,7 +559,7 @@ func parseNBSSong(data []byte, path string) (noteFloorSong, error) {
 		name = path
 	}
 
-	return noteFloorSong{
+	return Song{
 		Name:        name,
 		Author:      author,
 		TempoTPS:    tempoTPS,
@@ -502,90 +570,8 @@ func parseNBSSong(data []byte, path string) (noteFloorSong, error) {
 	}, nil
 }
 
-func (b *Bot) analyseNoteFloorSong(songPath string, doScan bool) {
-	song, err := loadNoteFloorSong(songPath)
-	if err != nil {
-		b.reply("[NoteFloor] Failed to load song: " + err.Error())
-		return
-	}
-
-	byInst := make(map[int][]int)
-	var insts []int
-	for _, n := range song.UsedNotes {
-		if _, exists := byInst[n.Inst]; !exists {
-			insts = append(insts, n.Inst)
-		}
-		byInst[n.Inst] = append(byInst[n.Inst], n.Pitch)
-	}
-	sort.Ints(insts)
-
-	b.reply(fmt.Sprintf("[NoteFloor] %q | %.2f TPS | %d events | mono needs %d block(s) | multiple needs %d block(s)",
-		song.Name, song.TempoTPS, len(song.Events), len(song.UsedPitches), len(song.UsedNotes)))
-
-	var parts []string
-	for _, inst := range insts {
-		ps := byInst[inst]
-		sort.Ints(ps)
-		pStrs := make([]string, len(ps))
-		for i, p := range ps {
-			pStrs[i] = strconv.Itoa(p)
-		}
-		parts = append(parts, fmt.Sprintf("%s(%d, under=%s) x%d [%s]",
-			noteInstrumentName(inst), inst, noteInstrumentUnderBlock(inst), len(ps), strings.Join(pStrs, ",")))
-	}
-	if len(parts) > 0 {
-		b.reply("[NoteFloor] Instruments: " + strings.Join(parts, " | "))
-	}
-
-	if !doScan {
-		return
-	}
-
-	blocks, err := b.scanNoteFloorBlocks(5)
-	if err != nil {
-		b.reply("[NoteFloor] Scan failed: " + err.Error())
-		return
-	}
-
-	haveByInst := make(map[int]int)
-	for _, pos := range blocks {
-		haveByInst[b.noteBlockInstrumentAt(pos)]++
-	}
-
-	totalMissing := 0
-	vanillaNeeded := 0
-	customIgnored := 0
-	var missingParts []string
-	for _, inst := range insts {
-		need := len(byInst[inst])
-		if inst < 0 || inst > 15 {
-			customIgnored += need
-			continue
-		}
-		vanillaNeeded += need
-		have := haveByInst[inst]
-		if have < need {
-			missing := need - have
-			totalMissing += missing
-			missingParts = append(missingParts, fmt.Sprintf("%s(%s) +%d (%d/%d)",
-				noteInstrumentName(inst), noteInstrumentUnderBlock(inst), missing, have, need))
-		}
-	}
-
-	customNote := ""
-	if customIgnored > 0 {
-		customNote = fmt.Sprintf(" (%d custom >15 ignored)", customIgnored)
-	}
-	if totalMissing == 0 {
-		b.reply(fmt.Sprintf("[NoteFloor] Scan (%d blocks): all %d required note(s) covered (0 to add)%s.",
-			len(blocks), vanillaNeeded, customNote))
-	} else {
-		b.reply(fmt.Sprintf("[NoteFloor] Scan (%d blocks): need to add %d block(s)%s: %s",
-			len(blocks), totalMissing, customNote, strings.Join(missingParts, " | ")))
-	}
-}
-
-func (b *Bot) listNoteFloorSongs(dir string) ([]string, error) {
+// ListSongs returns sorted .nbs and .json file paths inside dir.
+func ListSongs(dir string) ([]string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -601,43 +587,5 @@ func (b *Bot) listNoteFloorSongs(dir string) ([]string, error) {
 		}
 	}
 	sort.Strings(files)
-	b.mu.Lock()
-	b.noteFloorList = append([]string(nil), files...)
-	b.mu.Unlock()
 	return files, nil
-}
-
-// resolveNoteFloorSongArgs resolves `<dir> <1-based-number>` or `<1-based-number>`
-// (from the last `notefloor list`) into a concrete file path and remaining flags.
-func (b *Bot) resolveNoteFloorSongArgs(args []string) (string, []string, bool, error) {
-	if len(args) == 0 {
-		return "", nil, false, nil
-	}
-	first := strings.Trim(args[0], "\"'")
-	if len(args) >= 2 {
-		if idx, err := strconv.Atoi(strings.TrimSpace(args[1])); err == nil && idx >= 1 {
-			if info, statErr := os.Stat(first); statErr == nil && info.IsDir() {
-				files, listErr := b.listNoteFloorSongs(first)
-				if listErr != nil {
-					return "", nil, false, listErr
-				}
-				if idx > len(files) {
-					return "", nil, false, fmt.Errorf("index %d out of range (1..%d in %q)", idx, len(files), first)
-				}
-				return files[idx-1], args[2:], true, nil
-			}
-		}
-	}
-	if idx, err := strconv.Atoi(strings.TrimSpace(first)); err == nil && idx >= 1 {
-		b.mu.Lock()
-		cached := append([]string(nil), b.noteFloorList...)
-		b.mu.Unlock()
-		if len(cached) > 0 {
-			if idx > len(cached) {
-				return "", nil, false, fmt.Errorf("index %d out of range (1..%d from last list)", idx, len(cached))
-			}
-			return cached[idx-1], args[1:], true, nil
-		}
-	}
-	return "", args, false, nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"bebot/src/config"
+	"bebot/src/notefloor"
 
 	"github.com/go-gl/mathgl/mgl32"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
@@ -90,7 +92,7 @@ func (b *Bot) noteBlockInstrumentAt(pos protocol.BlockPos) int {
 	if !ok {
 		return 0
 	}
-	return noteblockInstrumentFromUnderBlock(name)
+	return notefloor.InstrumentFromUnderBlock(name)
 }
 
 func (b *Bot) scanNoteFloorBlocks(radius int) ([]protocol.BlockPos, error) {
@@ -204,7 +206,7 @@ func (b *Bot) snapshotNoteBlockPitches() map[protocol.BlockPos]int {
 	return out
 }
 
-func (b *Bot) tuneNoteFloorMono(ctx context.Context, song noteFloorSong, unsafe bool) (map[int]protocol.BlockPos, []int, error) {
+func (b *Bot) tuneNoteFloorMono(ctx context.Context, song notefloor.Song, unsafe bool) (map[int]protocol.BlockPos, []int, error) {
 	blocks, err := b.ensureNoteFloorBlocks()
 	if err != nil {
 		return nil, nil, err
@@ -217,45 +219,7 @@ func (b *Bot) tuneNoteFloorMono(ctx context.Context, song noteFloorSong, unsafe 
 	b.mu.Unlock()
 	knownPitches := b.snapshotNoteBlockPitches()
 
-	usedBlocks := make(map[protocol.BlockPos]bool)
-	result := make(map[int]protocol.BlockPos)
-	var needAssign []int
-	for _, p := range song.UsedPitches {
-		if pos, ok := existingMap[p]; ok {
-			if cur, known := knownPitches[pos]; known && cur == p {
-				result[p] = pos
-				usedBlocks[pos] = true
-				continue
-			}
-		}
-		needAssign = append(needAssign, p)
-	}
-
-	pitchPool := make(map[int][]protocol.BlockPos)
-	for _, pos := range blocks {
-		if usedBlocks[pos] {
-			continue
-		}
-		if cur, known := knownPitches[pos]; known {
-			pitchPool[cur] = append(pitchPool[cur], pos)
-		}
-	}
-
-	var stillNeed []int
-	for _, p := range needAssign {
-		matched := false
-		for _, pos := range pitchPool[p] {
-			if !usedBlocks[pos] {
-				result[p] = pos
-				usedBlocks[pos] = true
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			stillNeed = append(stillNeed, p)
-		}
-	}
+	result, usedBlocks, stillNeed := notefloor.PlanMonoReuse(song.UsedPitches, blocks, existingMap, knownPitches)
 
 	var skipped []int
 	availIdx := 0
@@ -286,13 +250,12 @@ func (b *Bot) tuneNoteFloorMono(ctx context.Context, song noteFloorSong, unsafe 
 	return result, skipped, nil
 }
 
-func (b *Bot) tuneNoteFloorMultiple(ctx context.Context, song noteFloorSong, unsafe bool) (map[uint32]protocol.BlockPos, []noteFloorNote, error) {
+func (b *Bot) tuneNoteFloorMultiple(ctx context.Context, song notefloor.Song, unsafe bool) (map[uint32]protocol.BlockPos, []notefloor.Note, error) {
 	blocks, err := b.ensureNoteFloorBlocks()
 	if err != nil {
 		return nil, nil, err
 	}
 
-	// Group available floor noteblocks by their underlying block's instrument.
 	byInst := make(map[int][]protocol.BlockPos)
 	blockInst := make(map[protocol.BlockPos]int, len(blocks))
 	for _, pos := range blocks {
@@ -309,53 +272,9 @@ func (b *Bot) tuneNoteFloorMultiple(ctx context.Context, song noteFloorSong, uns
 	b.mu.Unlock()
 	knownPitches := b.snapshotNoteBlockPitches()
 
-	usedBlocks := make(map[protocol.BlockPos]bool)
-	result := make(map[uint32]protocol.BlockPos)
-	var needAssign []noteFloorNote
+	result, usedBlocks, stillNeed := notefloor.PlanMultipleReuse(song.UsedNotes, blocks, blockInst, existingMulti, knownPitches)
 
-	for _, n := range song.UsedNotes {
-		k := noteKey(n.Inst, n.Pitch)
-		if pos, ok := existingMulti[k]; ok {
-			if bInst, has := blockInst[pos]; has && bInst == n.Inst {
-				if cur, known := knownPitches[pos]; known && cur == n.Pitch {
-					result[k] = pos
-					usedBlocks[pos] = true
-					continue
-				}
-			}
-		}
-		needAssign = append(needAssign, n)
-	}
-
-	instPitchPool := make(map[uint32][]protocol.BlockPos)
-	for _, pos := range blocks {
-		if usedBlocks[pos] {
-			continue
-		}
-		if cur, known := knownPitches[pos]; known {
-			k := noteKey(blockInst[pos], cur)
-			instPitchPool[k] = append(instPitchPool[k], pos)
-		}
-	}
-
-	var stillNeed []noteFloorNote
-	for _, n := range needAssign {
-		k := noteKey(n.Inst, n.Pitch)
-		matched := false
-		for _, pos := range instPitchPool[k] {
-			if !usedBlocks[pos] {
-				result[k] = pos
-				usedBlocks[pos] = true
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			stillNeed = append(stillNeed, n)
-		}
-	}
-
-	var skipped []noteFloorNote
+	var skipped []notefloor.Note
 	instCursor := make(map[int]int)
 	for _, n := range stillNeed {
 		if ctx.Err() != nil {
@@ -378,7 +297,7 @@ func (b *Bot) tuneNoteFloorMultiple(ctx context.Context, song noteFloorSong, uns
 		if err := b.tuneSingleBlockToPitch(ctx, pos, n.Pitch, unsafe); err != nil {
 			return nil, nil, err
 		}
-		result[noteKey(n.Inst, n.Pitch)] = pos
+		result[notefloor.NoteKey(n.Inst, n.Pitch)] = pos
 	}
 
 	b.mu.Lock()
@@ -465,6 +384,135 @@ func (b *Bot) tuneSingleBlockToPitch(ctx context.Context, pos protocol.BlockPos,
 		}
 	}
 	return nil
+}
+
+func (b *Bot) analyseNoteFloorSong(songPath string, doScan bool) {
+	song, err := notefloor.LoadSong(songPath)
+	if err != nil {
+		b.reply("[NoteFloor] Failed to load song: " + err.Error())
+		return
+	}
+
+	byInst := make(map[int][]int)
+	var insts []int
+	for _, n := range song.UsedNotes {
+		if _, exists := byInst[n.Inst]; !exists {
+			insts = append(insts, n.Inst)
+		}
+		byInst[n.Inst] = append(byInst[n.Inst], n.Pitch)
+	}
+	sort.Ints(insts)
+
+	b.reply(fmt.Sprintf("[NoteFloor] %q | %.2f TPS | %d events | mono needs %d block(s) | multiple needs %d block(s)",
+		song.Name, song.TempoTPS, len(song.Events), len(song.UsedPitches), len(song.UsedNotes)))
+
+	var parts []string
+	for _, inst := range insts {
+		ps := byInst[inst]
+		sort.Ints(ps)
+		pStrs := make([]string, len(ps))
+		for i, p := range ps {
+			pStrs[i] = strconv.Itoa(p)
+		}
+		parts = append(parts, fmt.Sprintf("%s(%d, under=%s) x%d [%s]",
+			notefloor.InstrumentName(inst), inst, notefloor.InstrumentUnderBlock(inst), len(ps), strings.Join(pStrs, ",")))
+	}
+	if len(parts) > 0 {
+		b.reply("[NoteFloor] Instruments: " + strings.Join(parts, " | "))
+	}
+
+	if !doScan {
+		return
+	}
+
+	blocks, err := b.scanNoteFloorBlocks(5)
+	if err != nil {
+		b.reply("[NoteFloor] Scan failed: " + err.Error())
+		return
+	}
+
+	haveByInst := make(map[int]int)
+	for _, pos := range blocks {
+		haveByInst[b.noteBlockInstrumentAt(pos)]++
+	}
+
+	totalMissing := 0
+	vanillaNeeded := 0
+	customIgnored := 0
+	var missingParts []string
+	for _, inst := range insts {
+		need := len(byInst[inst])
+		if inst < 0 || inst > 15 {
+			customIgnored += need
+			continue
+		}
+		vanillaNeeded += need
+		have := haveByInst[inst]
+		if have < need {
+			missing := need - have
+			totalMissing += missing
+			missingParts = append(missingParts, fmt.Sprintf("%s(%s) +%d (%d/%d)",
+				notefloor.InstrumentName(inst), notefloor.InstrumentUnderBlock(inst), missing, have, need))
+		}
+	}
+
+	customNote := ""
+	if customIgnored > 0 {
+		customNote = fmt.Sprintf(" (%d custom >15 ignored)", customIgnored)
+	}
+	if totalMissing == 0 {
+		b.reply(fmt.Sprintf("[NoteFloor] Scan (%d blocks): all %d required note(s) covered (0 to add)%s.",
+			len(blocks), vanillaNeeded, customNote))
+	} else {
+		b.reply(fmt.Sprintf("[NoteFloor] Scan (%d blocks): need to add %d block(s)%s: %s",
+			len(blocks), totalMissing, customNote, strings.Join(missingParts, " | ")))
+	}
+}
+
+func (b *Bot) listNoteFloorSongs(dir string) ([]string, error) {
+	files, err := notefloor.ListSongs(dir)
+	if err != nil {
+		return nil, err
+	}
+	b.mu.Lock()
+	b.noteFloorList = append([]string(nil), files...)
+	b.mu.Unlock()
+	return files, nil
+}
+
+// resolveNoteFloorSongArgs resolves `<dir> <1-based-number>` or `<1-based-number>`
+// (from the last `notefloor list`) into a concrete file path and remaining flags.
+func (b *Bot) resolveNoteFloorSongArgs(args []string) (string, []string, bool, error) {
+	if len(args) == 0 {
+		return "", nil, false, nil
+	}
+	first := strings.Trim(args[0], "\"'")
+	if len(args) >= 2 {
+		if idx, err := strconv.Atoi(strings.TrimSpace(args[1])); err == nil && idx >= 1 {
+			if info, statErr := os.Stat(first); statErr == nil && info.IsDir() {
+				files, listErr := b.listNoteFloorSongs(first)
+				if listErr != nil {
+					return "", nil, false, listErr
+				}
+				if idx > len(files) {
+					return "", nil, false, fmt.Errorf("index %d out of range (1..%d in %q)", idx, len(files), first)
+				}
+				return files[idx-1], args[2:], true, nil
+			}
+		}
+	}
+	if idx, err := strconv.Atoi(strings.TrimSpace(first)); err == nil && idx >= 1 {
+		b.mu.Lock()
+		cached := append([]string(nil), b.noteFloorList...)
+		b.mu.Unlock()
+		if len(cached) > 0 {
+			if idx > len(cached) {
+				return "", nil, false, fmt.Errorf("index %d out of range (1..%d from last list)", idx, len(cached))
+			}
+			return cached[idx-1], args[1:], true, nil
+		}
+	}
+	return "", args, false, nil
 }
 
 // noteFloorCmd handles:
@@ -751,7 +799,7 @@ func (b *Bot) noteFloorCmd(args []string) {
 			b.reply(fmt.Sprintf("Usage: notefloor %s <path | dir num> [mono|multiple] [unsafe] [tps] [loop]", sub))
 			return
 		}
-		song, err := loadNoteFloorSong(songPath)
+		song, err := notefloor.LoadSong(songPath)
 		if err != nil {
 			b.reply("[NoteFloor] Failed to load song: " + err.Error())
 			return
@@ -770,7 +818,7 @@ func (b *Bot) noteFloorCmd(args []string) {
 		}
 
 		b.runNoteFloorTask(sub == "play", func(ctx context.Context, seekCh <-chan time.Duration) {
-			var fireFn func(ev noteFloorEvent, scratch []protocol.BlockPos) []protocol.BlockPos
+			var fireFn func(ev notefloor.Event, scratch []protocol.BlockPos) []protocol.BlockPos
 			if mode == "multiple" {
 				b.reply(fmt.Sprintf("[NoteFloor] Tuning %d note(s) [multiple] for %q...", len(song.UsedNotes), song.Name))
 				multiMap, skipped, err := b.tuneNoteFloorMultiple(ctx, song, unsafe)
@@ -787,17 +835,17 @@ func (b *Bot) noteFloorCmd(args []string) {
 							skipStrs = append(skipStrs, fmt.Sprintf("+%d more", len(skipped)-i))
 							break
 						}
-						skipStrs = append(skipStrs, fmt.Sprintf("%s(%d):n%d", noteInstrumentName(s.Inst), s.Inst, s.Pitch))
+						skipStrs = append(skipStrs, fmt.Sprintf("%s(%d):n%d", notefloor.InstrumentName(s.Inst), s.Inst, s.Pitch))
 					}
 					b.reply(fmt.Sprintf("[NoteFloor] Tuned %d/%d [multiple]; skipped %d missing block(s): %s",
 						len(multiMap), len(song.UsedNotes), len(skipped), strings.Join(skipStrs, ", ")))
 				} else {
 					b.reply(fmt.Sprintf("[NoteFloor] Tuned %d/%d [multiple] for %q.", len(multiMap), len(song.UsedNotes), song.Name))
 				}
-				fireFn = func(ev noteFloorEvent, scratch []protocol.BlockPos) []protocol.BlockPos {
+				fireFn = func(ev notefloor.Event, scratch []protocol.BlockPos) []protocol.BlockPos {
 					scratch = scratch[:0]
 					for _, n := range ev.Notes {
-						if pos, ok := multiMap[noteKey(n.Inst, n.Pitch)]; ok {
+						if pos, ok := multiMap[notefloor.NoteKey(n.Inst, n.Pitch)]; ok {
 							scratch = append(scratch, pos)
 						}
 					}
@@ -819,7 +867,7 @@ func (b *Bot) noteFloorCmd(args []string) {
 				} else if sub == "tune" {
 					b.reply(fmt.Sprintf("[NoteFloor] Tuned %d pitch(es) [mono] for %q.", len(pitchMap), song.Name))
 				}
-				fireFn = func(ev noteFloorEvent, scratch []protocol.BlockPos) []protocol.BlockPos {
+				fireFn = func(ev notefloor.Event, scratch []protocol.BlockPos) []protocol.BlockPos {
 					scratch = scratch[:0]
 					for _, p := range ev.Pitches {
 						if pos, ok := pitchMap[p]; ok {
@@ -840,7 +888,7 @@ func (b *Bot) noteFloorCmd(args []string) {
 			}
 			b.reply(fmt.Sprintf("[NoteFloor] Playing %q [%s] (%d events, %.2f TPS%s)...", song.Name, mode, len(song.Events), song.TempoTPS, loopNote))
 			var scratch []protocol.BlockPos
-			playNoteFloorEvents(ctx, seekCh, song, tickDur, loop, func(ev noteFloorEvent) {
+			notefloor.PlayEvents(ctx, seekCh, song, tickDur, loop, func(ev notefloor.Event) {
 				scratch = fireFn(ev, scratch)
 			})
 			if ctx.Err() == nil {
@@ -849,95 +897,5 @@ func (b *Bot) noteFloorCmd(args []string) {
 		})
 	default:
 		b.reply("Usage: notefloor <scan|set|mode|list|analyse|build|tune|play|ff|status|stop> ...")
-	}
-}
-
-func resetReusableTimer(t *time.Timer, d time.Duration) {
-	if !t.Stop() {
-		select {
-		case <-t.C:
-		default:
-		}
-	}
-	t.Reset(d)
-}
-
-func playNoteFloorEvents(ctx context.Context, seekCh <-chan time.Duration, song noteFloorSong, tickDur time.Duration, loop bool, fireFn func(ev noteFloorEvent)) {
-	timer := time.NewTimer(0)
-	if !timer.Stop() {
-		select {
-		case <-timer.C:
-		default:
-		}
-	}
-	defer timer.Stop()
-
-	for {
-		startTime := time.Now()
-		i := 0
-		for i < len(song.Events) {
-			if ctx.Err() != nil {
-				return
-			}
-			ev := song.Events[i]
-			targetTime := startTime.Add(time.Duration(ev.Tick) * tickDur)
-			if wait := time.Until(targetTime); wait > 0 {
-				resetReusableTimer(timer, wait)
-				select {
-				case <-ctx.Done():
-					return
-				case delta := <-seekCh:
-					startTime = startTime.Add(-delta)
-					if delta < 0 {
-						now := time.Now()
-						j := 0
-						for j < len(song.Events) && startTime.Add(time.Duration(song.Events[j].Tick)*tickDur).Before(now) {
-							j++
-						}
-						i = j
-						continue
-					}
-					now := time.Now()
-					for i < len(song.Events) && !startTime.Add(time.Duration(song.Events[i].Tick)*tickDur).After(now) {
-						i++
-					}
-					continue
-				case <-timer.C:
-				}
-			}
-			select {
-			case delta := <-seekCh:
-				startTime = startTime.Add(-delta)
-				now := time.Now()
-				if delta < 0 {
-					j := 0
-					for j < len(song.Events) && startTime.Add(time.Duration(song.Events[j].Tick)*tickDur).Before(now) {
-						j++
-					}
-					i = j
-					continue
-				}
-				for i < len(song.Events) && !startTime.Add(time.Duration(song.Events[i].Tick)*tickDur).After(now) {
-					i++
-				}
-				continue
-			default:
-			}
-			fireFn(ev)
-			i++
-		}
-		if !loop {
-			return
-		}
-		gap := tickDur
-		if gap < 100*time.Millisecond {
-			gap = 100 * time.Millisecond
-		}
-		resetReusableTimer(timer, gap)
-		select {
-		case <-ctx.Done():
-			return
-		case <-timer.C:
-		}
 	}
 }

@@ -9,57 +9,11 @@ import (
 	"strings"
 	"time"
 
+	"bebot/src/notefloor"
+
 	"github.com/go-gl/mathgl/mgl32"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 )
-
-func parseNoteInstrumentArg(raw string) (int, bool) {
-	s := strings.ToLower(strings.TrimSpace(raw))
-	if n, err := strconv.Atoi(s); err == nil {
-		if n >= 0 && n <= 15 {
-			return n, true
-		}
-		return 0, false
-	}
-	for i := 0; i <= 15; i++ {
-		if strings.EqualFold(noteInstrumentName(i), s) {
-			return i, true
-		}
-	}
-	switch s {
-	case "wood", "planks":
-		return 1, true
-	case "stone":
-		return 2, true
-	case "sand", "gravel":
-		return 3, true
-	case "glass":
-		return 4, true
-	case "wool":
-		return 5, true
-	case "clay":
-		return 6, true
-	case "gold", "gold_block":
-		return 7, true
-	case "ice", "packed_ice", "blue_ice":
-		return 8, true
-	case "bone", "bone_block":
-		return 9, true
-	case "iron", "iron_block":
-		return 10, true
-	case "soul_sand":
-		return 11, true
-	case "pumpkin":
-		return 12, true
-	case "emerald", "emerald_block":
-		return 13, true
-	case "hay", "hay_block":
-		return 14, true
-	case "glowstone":
-		return 15, true
-	}
-	return 0, false
-}
 
 func (b *Bot) blockNameAt(pos protocol.BlockPos) (string, bool) {
 	b.mu.Lock()
@@ -246,14 +200,6 @@ func (b *Bot) placeBlockWithMatch(ctx context.Context, pos protocol.BlockPos, ma
 	return nil
 }
 
-func isGravityBlock(cleanName string) bool {
-	b := strings.TrimPrefix(strings.ToLower(cleanName), "minecraft:")
-	if b == "soul_sand" || b == "sandstone" || b == "red_sandstone" || strings.HasPrefix(b, "smooth_sandstone") || strings.HasPrefix(b, "chiseled_sandstone") || strings.HasPrefix(b, "cut_sandstone") {
-		return false
-	}
-	return b == "sand" || b == "red_sand" || b == "gravel" || strings.Contains(b, "concrete_powder")
-}
-
 func (b *Bot) buildNoteBlockSpot(ctx context.Context, pos protocol.BlockPos, inst int) error {
 	above := protocol.BlockPos{pos.X(), pos.Y() + 1, pos.Z()}
 	if name, ok := b.blockNameAt(above); ok && name != "" && name != "air" {
@@ -265,7 +211,7 @@ func (b *Bot) buildNoteBlockSpot(ctx context.Context, pos protocol.BlockPos, ins
 	under := protocol.BlockPos{pos.X(), pos.Y() - 1, pos.Z()}
 	underName, underKnown := b.blockNameAt(under)
 	needUnderReplace := !underKnown || underName == "" || underName == "air" ||
-		noteblockInstrumentFromUnderBlock(underName) != inst
+		notefloor.InstrumentFromUnderBlock(underName) != inst
 
 	if needUnderReplace {
 		if curName, ok := b.blockNameAt(pos); ok && curName != "" && curName != "air" && curName != "noteblock" && curName != "note_block" {
@@ -282,10 +228,10 @@ func (b *Bot) buildNoteBlockSpot(ctx context.Context, pos protocol.BlockPos, ins
 			support := protocol.BlockPos{pos.X(), pos.Y() - 2, pos.Z()}
 			if supName, supKnown := b.blockNameAt(support); !supKnown || supName == "" || supName == "air" {
 				supportMatch := func(clean string) bool {
-					return clean != "noteblock" && clean != "note_block" && !isGravityBlock(clean)
+					return clean != "noteblock" && clean != "note_block" && !notefloor.IsGravityBlock(clean)
 				}
 				if err := b.placeBlockWithMatch(ctx, support, supportMatch, "solid support block"); err != nil {
-					return fmt.Errorf("%s (%v)", noteInstrumentName(inst), err)
+					return fmt.Errorf("%s (%v)", notefloor.InstrumentName(inst), err)
 				}
 			}
 		}
@@ -293,9 +239,9 @@ func (b *Bot) buildNoteBlockSpot(ctx context.Context, pos protocol.BlockPos, ins
 			if clean == "noteblock" || clean == "note_block" {
 				return false
 			}
-			return noteblockInstrumentFromUnderBlock(clean) == inst
+			return notefloor.InstrumentFromUnderBlock(clean) == inst
 		}
-		if err := b.placeBlockWithMatch(ctx, under, underMatch, fmt.Sprintf("%s (%s) block", noteInstrumentName(inst), noteInstrumentUnderBlock(inst))); err != nil {
+		if err := b.placeBlockWithMatch(ctx, under, underMatch, fmt.Sprintf("%s (%s) block", notefloor.InstrumentName(inst), notefloor.InstrumentUnderBlock(inst))); err != nil {
 			return err
 		}
 	}
@@ -326,20 +272,20 @@ func (b *Bot) startNoteFloorBuild(args []string) {
 	var label string
 
 	if len(args) == 2 {
-		if inst, ok := parseNoteInstrumentArg(args[0]); ok {
+		if inst, ok := notefloor.ParseInstrumentArg(args[0]); ok {
 			if cnt, err := strconv.Atoi(args[1]); err == nil && cnt > 0 {
 				reqs = []buildReq{{inst: inst, count: cnt}}
-				label = fmt.Sprintf("%s x%d", noteInstrumentName(inst), cnt)
+				label = fmt.Sprintf("%s x%d", notefloor.InstrumentName(inst), cnt)
 			}
 		}
 	}
 
-	var song noteFloorSong
+	var song notefloor.Song
 	isSong := len(reqs) == 0
 	if isSong {
 		songPath := strings.Trim(strings.Join(args, " "), "\"'")
 		var err error
-		song, err = loadNoteFloorSong(songPath)
+		song, err = notefloor.LoadSong(songPath)
 		if err != nil {
 			b.reply("[NoteFloor] Failed to load song: " + err.Error())
 			return
