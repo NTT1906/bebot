@@ -54,14 +54,19 @@ func (b *Bot) stopNoteFloor() bool {
 	b.mu.Lock()
 	cancel := b.noteFloorCancel
 	done := b.noteFloorDone
+	player := b.noteFloorPlayer
 	if cancel != nil {
 		b.noteFloorGen++
 		b.noteFloorCancel = nil
 		b.noteFloorDone = nil
 		b.noteFloorSeekCh = nil
 	}
+	b.noteFloorPlayer = nil
 	b.noteLeftQueue = nil
 	b.mu.Unlock()
+	if player != nil {
+		player.closeDone()
+	}
 	if cancel != nil {
 		cancel()
 		if done != nil {
@@ -756,7 +761,14 @@ func (b *Bot) noteFloorCmd(args []string) {
 		}
 		b.mu.Lock()
 		ch := b.noteFloorSeekCh
+		player := b.noteFloorPlayer
 		active := b.noteFloorCancel != nil
+		if active && player != nil {
+			player.seek(d)
+			b.mu.Unlock()
+			b.reply(fmt.Sprintf("[NoteFloor] Seeked %v.", d))
+			return
+		}
 		b.mu.Unlock()
 		if !active || ch == nil {
 			b.reply("[NoteFloor] Not playing.")
@@ -910,10 +922,14 @@ func loadNoteFloorSongWithSpeed(songPath string, speedTPS float64) (notefloor.So
 }
 
 func (b *Bot) runSingleNoteFloorSong(ctx context.Context, seekCh <-chan time.Duration, song notefloor.Song, mode string, unsafe bool, tickDur time.Duration, loop, tuneOnly bool) bool {
+	var pitchMap map[int]protocol.BlockPos
+	var multiMap map[uint32]protocol.BlockPos
 	var fireFn func(ev notefloor.Event, scratch []protocol.BlockPos) []protocol.BlockPos
 	if mode == "multiple" {
 		b.reply(fmt.Sprintf("[NoteFloor] Tuning %d note(s) [multiple] for %q...", len(song.UsedNotes), song.Name))
-		multiMap, skipped, err := b.tuneNoteFloorMultiple(ctx, song, unsafe)
+		var skipped []notefloor.Note
+		var err error
+		multiMap, skipped, err = b.tuneNoteFloorMultiple(ctx, song, unsafe)
 		if err != nil {
 			if ctx.Err() == nil {
 				b.reply("[NoteFloor] Tune failed: " + err.Error())
@@ -946,7 +962,9 @@ func (b *Bot) runSingleNoteFloorSong(ctx context.Context, seekCh <-chan time.Dur
 		}
 	} else {
 		b.reply(fmt.Sprintf("[NoteFloor] Tuning %d unique pitch(es) [mono] for %q...", len(song.UsedPitches), song.Name))
-		pitchMap, skipped, err := b.tuneNoteFloorMono(ctx, song, unsafe)
+		var skipped []int
+		var err error
+		pitchMap, skipped, err = b.tuneNoteFloorMono(ctx, song, unsafe)
 		if err != nil {
 			if ctx.Err() == nil {
 				b.reply("[NoteFloor] Tune failed: " + err.Error())
@@ -974,10 +992,51 @@ func (b *Bot) runSingleNoteFloorSong(ctx context.Context, seekCh <-chan time.Dur
 		return true
 	}
 
+	b.mu.Lock()
+	syncTick := config.NoteFloorSyncTickOn(b.cfg)
+	b.mu.Unlock()
+
 	loopNote := ""
 	if loop {
 		loopNote = ", loop"
 	}
+	if syncTick {
+		b.reply(fmt.Sprintf("[NoteFloor] Playing %q [%s, sync-tick] (%d events, %.2f TPS%s)...", song.Name, mode, len(song.Events), song.TempoTPS, loopNote))
+		player := &noteFloorTickPlayer{
+			song:     song,
+			mode:     mode,
+			loop:     loop,
+			tickDur:  tickDur,
+			pitchMap: pitchMap,
+			multiMap: multiMap,
+			done:     make(chan struct{}),
+		}
+		b.mu.Lock()
+		if ctx.Err() != nil {
+			b.mu.Unlock()
+			return false
+		}
+		b.noteFloorPlayer = player
+		b.mu.Unlock()
+
+		select {
+		case <-ctx.Done():
+			b.mu.Lock()
+			if b.noteFloorPlayer == player {
+				b.noteFloorPlayer = nil
+			}
+			b.mu.Unlock()
+			player.closeDone()
+			return false
+		case <-player.done:
+		}
+		if ctx.Err() == nil {
+			b.reply(fmt.Sprintf("[NoteFloor] Finished playing %q.", song.Name))
+			return true
+		}
+		return false
+	}
+
 	b.reply(fmt.Sprintf("[NoteFloor] Playing %q [%s] (%d events, %.2f TPS%s)...", song.Name, mode, len(song.Events), song.TempoTPS, loopNote))
 	var scratch []protocol.BlockPos
 	notefloor.PlayEvents(ctx, seekCh, song, tickDur, loop, func(ev notefloor.Event) {

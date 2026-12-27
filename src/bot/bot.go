@@ -162,6 +162,7 @@ type Bot struct {
 	noteFloorList                []string
 	noteFloorSeekCh              chan time.Duration
 	noteFloorQueue               []noteFloorQueueEntry
+	noteFloorPlayer              *noteFloorTickPlayer
 	containerActive              bool
 	containerOpening             bool
 	containerContentReceived     bool

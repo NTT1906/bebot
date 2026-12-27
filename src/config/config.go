@@ -209,6 +209,15 @@ func NoteFloorMode(cfg Config) string {
 	}
 }
 
+// NoteFloorSyncTickOn returns true when NoteFloor playback is synced directly to
+// the 20 TPS moveTick loop instead of using an independent time.Timer.
+func NoteFloorSyncTickOn(cfg Config) bool {
+	if cfg.Behaviour.NoteFloorSyncTick == nil {
+		return false
+	}
+	return *cfg.Behaviour.NoteFloorSyncTick
+}
+
 // DebugPacketDumpConfig configures packet-level debug dumping.
 type DebugPacketDumpConfig struct {
 	Text            *bool `json:"text,omitempty" toml:"text,omitempty"`
@@ -255,6 +264,7 @@ type Config struct {
 		DropItemMode           string            `json:"drop_item_mode,omitempty" toml:"drop-item-mode,omitempty"`
 		EquipItemMode          string            `json:"equip_item_mode,omitempty" toml:"equip-item-mode,omitempty"`
 		NoteFloorMode          string            `json:"notefloor_mode,omitempty" toml:"notefloor-mode,omitempty"`
+		NoteFloorSyncTick      *bool             `json:"notefloor_sync_tick,omitempty" toml:"notefloor-sync-tick,omitempty"`
 		Pathfinding            PathfindingConfig `json:"pathfinding" toml:"pathfinding"`
 		Mining                 MiningConfig      `json:"mining" toml:"mining"`
 		Rules                  RulesConfig       `json:"rules,omitzero" toml:"rules,omitzero"`

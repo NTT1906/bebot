@@ -171,3 +171,44 @@ func TestNormalizeNoteFloorTrailingAction(t *testing.T) {
 		}
 	}
 }
+
+func TestNoteFloorTickPlayerSync(t *testing.T) {
+	p0 := protocol.BlockPos{1, 68, 1}
+	p1 := protocol.BlockPos{2, 68, 1}
+	p2 := protocol.BlockPos{3, 68, 1}
+	player := &noteFloorTickPlayer{
+		song: notefloor.Song{
+			Events: []notefloor.Event{
+				{Tick: 0, Pitches: []int{0}},
+				{Tick: 1, Pitches: []int{1}},
+				{Tick: 2, Pitches: []int{2}},
+			},
+		},
+		mode:    "mono",
+		tickDur: 50 * time.Millisecond, // exact 20 TPS
+		pitchMap: map[int]protocol.BlockPos{
+			0: p0,
+			1: p1,
+			2: p2,
+		},
+		done: make(chan struct{}),
+	}
+	b := &Bot{
+		conn:            &minecraft.Conn{},
+		noteFloorPlayer: player,
+	}
+
+	want := []protocol.BlockPos{p0, p1, p2}
+	for i, exp := range want {
+		b.noteLeftQueue = nil
+		b.tickNoteFloorPlayer()
+		if len(b.noteLeftQueue) != 1 || b.noteLeftQueue[0] != exp {
+			t.Fatalf("tick %d: expected [%v], got %v", i, exp, b.noteLeftQueue)
+		}
+	}
+	select {
+	case <-player.done:
+	default:
+		t.Fatalf("expected player.done to be closed after final tick")
+	}
+}

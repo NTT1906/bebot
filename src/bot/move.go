@@ -647,6 +647,8 @@ func (b *Bot) moveTick(c *minecraft.Conn, jump bool) protocol.InputFlags {
 		actions = append(actions, protocol.PlayerBlockAction{Action: int32(protocol.PlayerActionAbortBreak), BlockPos: *abortBt, Face: abortFace})
 	}
 
+	b.tickNoteFloorPlayer()
+
 	b.mu.Lock()
 	var nlQueue []protocol.BlockPos
 	if len(b.noteLeftQueue) > 0 {

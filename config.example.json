@@ -59,6 +59,8 @@
     "equip_item_mode": "item_stack",
     "_comment_notefloor_mode": "Default NoteFloor instrument mode: \"mono\" (ignores instrument, tunes by pitch only) or \"multiple\" (matches block below each note block).",
     "notefloor_mode": "mono",
+    "_comment_notefloor_sync_tick": "When true, advance NoteFloor playback directly inside the 20 TPS moveTick loop to avoid double-quantization jitter.",
+    "notefloor_sync_tick": false,
     "rules": {
       "auto_eat": false,
       "auto_respawn": false,
