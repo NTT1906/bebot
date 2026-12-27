@@ -76,7 +76,7 @@ func (r *Registry) Dispatch(api BotAPI, name string, args []string) bool {
 // DefaultRegistry holds all commands migrated to package commands.
 var DefaultRegistry = func() *Registry {
 	r := NewRegistry()
-	r.Register(HelpCmd, "help", "commands", "cmds", "?")
+	r.Register(HelpCmd, "help", "commands", "commandlist", "cmds", "?")
 	r.Register(MemCmd, "trim", "gc", "memtrim", "memory", "mem")
 	r.Register(PaletteCmd, "palette")
 	r.Register(BlockCmd, "block")
@@ -86,5 +86,6 @@ var DefaultRegistry = func() *Registry {
 	r.Register(GotoCmd, "goto", "pathfind")
 	r.Register(StopPathCmd, "stoppath", "cancelpath")
 	r.Register(BundleTestCmd, "bundletest")
+	r.Register(NetherCmd, "nether")
 	return r
 }()
