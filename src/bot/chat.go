@@ -149,7 +149,7 @@ func hasBotPrefix(s string) bool {
 	if strings.HasPrefix(low, "!b") {
 		return true
 	}
-	for _, prefix := range []string{"bebot", "bebop"} {
+	for _, prefix := range []string{"bebot"} {
 		if low == prefix || strings.HasPrefix(low, prefix+" ") || strings.HasPrefix(low, prefix+":") || strings.HasPrefix(low, prefix+",") {
 			return true
 		}
@@ -161,7 +161,7 @@ func hasBotPrefix(s string) bool {
 func isBotTrigger(token string) bool {
 	clean := strings.ToLower(strings.TrimSuffix(strings.TrimSuffix(token, ":"), ","))
 	switch clean {
-	case "bebot", "bebop", "!b", "!bebot":
+	case "bebot", "!b", "!bebot":
 		return true
 	}
 	return false

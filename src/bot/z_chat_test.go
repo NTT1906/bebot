@@ -72,7 +72,7 @@ func TestHasBotPrefix(t *testing.T) {
 		{"!bhelp", true},
 		{"bebot say hello", true},
 		{"bebot: say hello", true},
-		{"bebop coords", true},
+		{"bebop coords", false},
 		{"hello world", false},
 		{"!c say hello", false},
 	}
@@ -94,7 +94,7 @@ func TestIsBotTrigger(t *testing.T) {
 		{"!bebot", true},
 		{"bebot", true},
 		{"bebot:", true},
-		{"bebop", true},
+		{"bebop", false},
 		{"other", false},
 	}
 
