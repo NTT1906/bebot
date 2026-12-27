@@ -153,3 +153,21 @@ func TestPickStandTargetNearAndNoMoveWhenInReach(t *testing.T) {
 		t.Fatalf("expected stand target between origin and far block, got %v", target)
 	}
 }
+
+func TestNormalizeNoteFloorTrailingAction(t *testing.T) {
+	cases := []struct {
+		in   []string
+		want []string
+	}{
+		{[]string{"play", "song/a.nbs", "loop"}, []string{"play", "song/a.nbs", "loop"}},
+		{[]string{"song/a.nbs", "play", "loop"}, []string{"play", "song/a.nbs", "loop"}},
+		{[]string{"song", "3", "build"}, []string{"build", "song", "3"}},
+		{[]string{"song/a.nbs", "analyse", "scan"}, []string{"analyse", "song/a.nbs", "scan"}},
+	}
+	for _, tc := range cases {
+		got := normalizeNoteFloorTrailingAction(tc.in)
+		if strings.Join(got, "|") != strings.Join(tc.want, "|") {
+			t.Fatalf("normalizeNoteFloorTrailingAction(%v) = %v, want %v", tc.in, got, tc.want)
+		}
+	}
+}

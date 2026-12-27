@@ -558,12 +558,45 @@ func (b *Bot) resolveNoteFloorSongArgs(args []string) (string, []string, bool, e
 //	notefloor ff <seconds|duration>
 //	notefloor status
 //	notefloor stop
+func isNoteFloorSubcommand(s string) bool {
+	switch s {
+	case "stop", "cancel", "mode", "status", "scan", "set", "list",
+		"ff", "fastforward", "fast-forward", "seek", "skip",
+		"analyse", "analyze", "build", "create", "setup",
+		"queue", "playlist", "q", "tune", "play":
+		return true
+	}
+	return false
+}
+
+// normalizeNoteFloorTrailingAction lets users write either
+// `notefloor <build|play|tune|analyse> <path> [opts...]` or
+// `notefloor <path> <build|play|tune|analyse> [opts...]`.
+func normalizeNoteFloorTrailingAction(args []string) []string {
+	if len(args) < 2 || isNoteFloorSubcommand(strings.ToLower(args[0])) {
+		return args
+	}
+	for i := 1; i < len(args); i++ {
+		tok := strings.ToLower(strings.TrimSpace(args[i]))
+		switch tok {
+		case "build", "create", "setup", "play", "tune", "analyse", "analyze":
+			out := make([]string, 0, len(args))
+			out = append(out, args[i])
+			out = append(out, args[:i]...)
+			out = append(out, args[i+1:]...)
+			return out
+		}
+	}
+	return args
+}
+
 func (b *Bot) noteFloorCmd(args []string) {
 	if len(args) == 0 {
-		b.reply("Usage: notefloor <scan|set|mode|list|analyse|build|tune|play|ff|status|stop> ...")
+		b.reply("Usage: notefloor <scan|set|mode|list|analyse|build|tune|play|queue|ff|status|stop> ...")
 		return
 	}
 
+	args = normalizeNoteFloorTrailingAction(args)
 	sub := strings.ToLower(args[0])
 	switch sub {
 	case "stop", "cancel":
