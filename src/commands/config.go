@@ -1,4 +1,4 @@
-package bot
+package commands
 
 import (
 	"encoding/json"
@@ -13,51 +13,40 @@ import (
 	"github.com/pelletier/go-toml"
 )
 
-func (b *Bot) configCmd(args []string) {
+// ConfigCmd handles 'cfg' / 'config' runtime inspection, modification, and saving.
+func ConfigCmd(api BotAPI, args []string) {
 	if len(args) == 0 {
-		b.reply("Usage: cfg <key> [value] | cfg list | cfg save (e.g. 'cfg behaviour.mining.timeout_sec 20')")
+		api.Reply("Usage: cfg <key> [value] | cfg list | cfg save (e.g. 'cfg behaviour.mining.timeout_sec 20')")
 		return
 	}
 	if strings.EqualFold(args[0], "save") {
-		b.mu.Lock()
-		cfgCopy := b.cfg
-		savedCopy := b.savedCfg
-		cfgPath := b.configPath
-		b.mu.Unlock()
+		cfgCopy, savedCopy, cfgPath := api.ConfigState()
 		if cfgPath == "" {
-			b.reply("[Config] No config file path configured.")
+			api.Reply("[Config] No config file path configured.")
 			return
 		}
 		if err := saveConfigDiff(cfgPath, savedCopy, cfgCopy); err != nil {
-			b.reply(fmt.Sprintf("[Config] Failed to save %s: %v", cfgPath, err))
+			api.Reply(fmt.Sprintf("[Config] Failed to save %s: %v", cfgPath, err))
 			return
 		}
-		b.mu.Lock()
-		b.savedCfg = cfgCopy
-		b.mu.Unlock()
-		b.reply(fmt.Sprintf("[Config] Saved to %s.", cfgPath))
+		api.MarkConfigSaved(cfgCopy)
+		api.Reply(fmt.Sprintf("[Config] Saved to %s.", cfgPath))
 		return
 	}
 	if strings.EqualFold(args[0], "list") {
-		b.mu.Lock()
-		cfg := b.cfg
-		saved := b.savedCfg
-		b.mu.Unlock()
+		cfg, saved, _ := api.ConfigState()
 		var lines []string
 		collectConfigKeysWithDiff(reflect.ValueOf(cfg), reflect.ValueOf(saved), "", cfg, saved, &lines)
-		b.reply(strings.Join(lines, "\n"))
+		api.Reply(strings.Join(lines, "\n"))
 		return
 	}
 
 	key := strings.TrimSpace(args[0])
 	if len(args) == 1 {
-		b.mu.Lock()
-		cfg := b.cfg
-		saved := b.savedCfg
-		b.mu.Unlock()
+		cfg, saved, _ := api.ConfigState()
 		fv, err := lookupConfigField(reflect.ValueOf(&cfg).Elem(), key)
 		if err != nil {
-			b.reply(fmt.Sprintf("[Config] %v", err))
+			api.Reply(fmt.Sprintf("[Config] %v", err))
 			return
 		}
 		sfv, _ := lookupConfigField(reflect.ValueOf(&saved).Elem(), key)
@@ -65,36 +54,29 @@ func (b *Bot) configCmd(args []string) {
 		if sfv.IsValid() && valStr != formatConfigValue(key, sfv, saved) {
 			valStr += " *"
 		}
-		b.reply(fmt.Sprintf("[Config] %s = %s", key, valStr))
+		api.Reply(fmt.Sprintf("[Config] %s = %s", key, valStr))
 		return
 	}
 
 	if strings.EqualFold(key, "version") {
-		b.reply("[Config] 'version' is read-only.")
+		api.Reply("[Config] 'version' is read-only.")
 		return
 	}
 
 	rawVal := strings.Join(args[1:], " ")
-	b.mu.Lock()
-	cfgCopy := b.cfg
+	cfgCopy, _, _ := api.ConfigState()
 	fv, err := lookupConfigField(reflect.ValueOf(&cfgCopy).Elem(), key)
 	if err != nil {
-		b.mu.Unlock()
-		b.reply(fmt.Sprintf("[Config] %v", err))
+		api.Reply(fmt.Sprintf("[Config] %v", err))
 		return
 	}
 	if err := setConfigField(key, fv, rawVal); err != nil {
-		b.mu.Unlock()
-		b.reply(fmt.Sprintf("[Config] invalid value for %s: %v", key, err))
+		api.Reply(fmt.Sprintf("[Config] invalid value for %s: %v", key, err))
 		return
 	}
-	b.cfg = cfgCopy
-	pathOpts := pathSearchOptionsFromConfig(cfgCopy)
-	b.pathOptions = &pathOpts
-	debugDumpPacketText.Store(config.DebugDumpPacketTextOn(cfgCopy))
-	b.mu.Unlock()
+	api.ApplyConfig(cfgCopy)
 
-	b.reply(fmt.Sprintf("[Config] %s = %s", key, formatConfigValue(key, fv, cfgCopy)))
+	api.Reply(fmt.Sprintf("[Config] %s = %s", key, formatConfigValue(key, fv, cfgCopy)))
 }
 
 // saveConfigDiff merges only keys that changed between prev and cur into the

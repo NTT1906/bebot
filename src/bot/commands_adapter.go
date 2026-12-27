@@ -2,6 +2,7 @@ package bot
 
 import (
 	"bebot/src/commands"
+	"bebot/src/config"
 
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 )
@@ -80,6 +81,45 @@ func (b *Bot) ChunkBlockAt(pos protocol.BlockPos) (uint32, bool) {
 	return b.chunkCache.BlockAt(pos)
 }
 
+// ConfigState implements commands.BotAPI.
+func (b *Bot) ConfigState() (config.Config, config.Config, string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.cfg, b.savedCfg, b.configPath
+}
+
+// ApplyConfig implements commands.BotAPI.
+func (b *Bot) ApplyConfig(cfg config.Config) {
+	b.mu.Lock()
+	b.cfg = cfg
+	pathOpts := pathSearchOptionsFromConfig(cfg)
+	b.pathOptions = &pathOpts
+	debugDumpPacketText.Store(config.DebugDumpPacketTextOn(cfg))
+	b.mu.Unlock()
+}
+
+// MarkConfigSaved implements commands.BotAPI.
+func (b *Bot) MarkConfigSaved(cfg config.Config) {
+	b.mu.Lock()
+	b.savedCfg = cfg
+	b.mu.Unlock()
+}
+
+// GotoHere implements commands.BotAPI.
+func (b *Bot) GotoHere(cont bool) { b.gotoHere(cont) }
+
+// GotoPlayer implements commands.BotAPI.
+func (b *Bot) GotoPlayer(target string, cont bool) { b.gotoPlayerWithContinue(target, cont) }
+
+// GotoPos implements commands.BotAPI.
+func (b *Bot) GotoPos(pos protocol.BlockPos, cont bool) {
+	b.setPathContinue(cont, pos, "")
+	go b.startPath(pos, "")
+}
+
+// StopPathfind implements commands.BotAPI.
+func (b *Bot) StopPathfind() bool { return b.stopPath() }
+
 // Thin forwarding methods for existing internal callers & tests.
 func (b *Bot) TrimMemory() (commands.MemStatsSummary, commands.MemStatsSummary) {
 	return commands.TrimMemory()
@@ -90,6 +130,9 @@ func (b *Bot) paletteCmd(args []string) { commands.PaletteCmd(b, args) }
 func (b *Bot) blockCmd(args []string)   { commands.BlockCmd(b, args) }
 func (b *Bot) chunkCmd(args []string)   { commands.ChunkCmd(b, args) }
 func (b *Bot) inspectCmd(args []string) { commands.InspectCmd(b, args) }
+func (b *Bot) configCmd(args []string)  { commands.ConfigCmd(b, args) }
+func (b *Bot) gotoCmd(args []string)    { commands.GotoCmd(b, args) }
+func (b *Bot) stopPathCmd()             { commands.StopPathCmd(b, nil) }
 func (b *Bot) helpCmd(p []string) {
 	var args []string
 	if len(p) > 1 {

@@ -48,6 +48,7 @@ func TestSkinCommands(t *testing.T) {
 	}
 
 	// 4. SaveSkin when skinPath is .png redirects to data/skin.json
+	t.Chdir(tmpDir)
 	b.skinPath = filepath.Join(tmpDir, "direct.png")
 	if err := b.saveSkin(); err != nil {
 		t.Fatalf("saveSkin failed: %v", err)

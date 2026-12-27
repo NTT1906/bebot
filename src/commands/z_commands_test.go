@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"bebot/src/config"
+
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 )
 
@@ -28,6 +30,15 @@ func (s *stubBotAPI) ChunkStatus() (bool, int, protocol.SubChunkPos) {
 	return false, 0, protocol.SubChunkPos{}
 }
 func (s *stubBotAPI) ChunkBlockAt(protocol.BlockPos) (uint32, bool) { return 0, false }
+func (s *stubBotAPI) ConfigState() (config.Config, config.Config, string) {
+	return config.Config{}, config.Config{}, ""
+}
+func (s *stubBotAPI) ApplyConfig(config.Config)             {}
+func (s *stubBotAPI) MarkConfigSaved(config.Config)         {}
+func (s *stubBotAPI) GotoHere(bool)                         {}
+func (s *stubBotAPI) GotoPlayer(string, bool)               {}
+func (s *stubBotAPI) GotoPos(protocol.BlockPos, bool)       {}
+func (s *stubBotAPI) StopPathfind() bool                    { return false }
 
 func TestDefaultRegistryDispatch(t *testing.T) {
 	stub := &stubBotAPI{}

@@ -3,6 +3,8 @@ package commands
 import (
 	"strings"
 
+	"bebot/src/config"
+
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 )
 
@@ -24,6 +26,15 @@ type BotAPI interface {
 	DisableChunkWindow()
 	ChunkStatus() (enabled bool, count int, center protocol.SubChunkPos)
 	ChunkBlockAt(pos protocol.BlockPos) (rid uint32, ok bool)
+
+	ConfigState() (cfg, saved config.Config, path string)
+	ApplyConfig(cfg config.Config)
+	MarkConfigSaved(cfg config.Config)
+
+	GotoHere(cont bool)
+	GotoPlayer(target string, cont bool)
+	GotoPos(pos protocol.BlockPos, cont bool)
+	StopPathfind() bool
 }
 
 // Handler executes a command given the BotAPI and argument slice (excluding the command name).
@@ -68,5 +79,8 @@ var DefaultRegistry = func() *Registry {
 	r.Register(BlockCmd, "block")
 	r.Register(ChunkCmd, "chunk")
 	r.Register(InspectCmd, "inspect", "probe")
+	r.Register(ConfigCmd, "cfg", "config")
+	r.Register(GotoCmd, "goto", "pathfind")
+	r.Register(StopPathCmd, "stoppath", "cancelpath")
 	return r
 }()
