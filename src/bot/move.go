@@ -674,6 +674,53 @@ func (b *Bot) moveTick(c *minecraft.Conn, jump bool) protocol.InputFlags {
 		mineSwing = true
 	}
 
+	b.mu.Lock()
+	var cbQueue []protocol.BlockPos
+	if len(b.creativeBreakQueue) > 0 && (b.gameMode == 1 || b.gameMode == 4) {
+		room := (96 - len(actions)) / 2
+		if room > 32 {
+			room = 32
+		}
+		if room > 0 {
+			n := len(b.creativeBreakQueue)
+			if n > room {
+				n = room
+			}
+			cbQueue = append([]protocol.BlockPos(nil), b.creativeBreakQueue[:n]...)
+			b.creativeBreakQueue = b.creativeBreakQueue[n:]
+		}
+	}
+	cbHotbar := b.hotbarSlot
+	cbHeld := b.heldItem
+	cbEntityID := b.entityID
+	b.mu.Unlock()
+	if len(cbQueue) > 0 {
+		for _, cbPos := range cbQueue {
+			face := determineBlockFace(eyePos, cbPos)
+			actions = append(actions,
+				protocol.PlayerBlockAction{Action: int32(protocol.PlayerActionStartBreak), BlockPos: cbPos, Face: face},
+				protocol.PlayerBlockAction{Action: int32(protocol.PlayerActionPredictDestroyBlock), BlockPos: cbPos, Face: face},
+			)
+			_ = c.WritePacket(&packet.InventoryTransaction{
+				TransactionData: &protocol.UseItemTransactionData{
+					ActionType:    protocol.UseItemActionBreakBlock,
+					BlockPosition: cbPos,
+					BlockFace:     face,
+					HotBarSlot:    int32(cbHotbar),
+					HeldItem:      cbHeld,
+				},
+			})
+			_ = c.WritePacket(&packet.PlayerAction{
+				EntityRuntimeID: cbEntityID,
+				ActionType:      protocol.PlayerActionCreativePlayerDestroyBlock,
+				BlockPosition:   cbPos,
+				ResultPosition:  cbPos,
+				BlockFace:       face,
+			})
+		}
+		mineSwing = true
+	}
+
 	if bt != nil {
 		btFace := int32(1)
 		if !b.mineActive || b.mineFaceAccurate {

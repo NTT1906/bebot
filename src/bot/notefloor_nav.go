@@ -9,14 +9,26 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 )
 
-func (b *Bot) noteFloorMaxReach() float32 {
+// noteFloorInteractReach returns the measured server-side reach for tuning/playing note blocks.
+func (b *Bot) noteFloorInteractReach() float32 {
+	return 7.5
+}
+
+// noteFloorBuildReach returns the stricter server-side reach for placing/breaking blocks.
+// Must match place.go's reach check (5.0 survival / 7.0 creative) so spots picked for
+// building don't get rejected by placeBlockInternal.
+func (b *Bot) noteFloorBuildReach() float32 {
 	b.mu.Lock()
 	gm := b.gameMode
 	b.mu.Unlock()
 	if gm == 1 || gm == 4 {
 		return 7.0
 	}
-	return 5.5
+	return 5.0
+}
+
+func (b *Bot) noteFloorMaxReach() float32 {
+	return b.noteFloorInteractReach()
 }
 
 func isPosWithinReach(eyePos mgl32.Vec3, pos protocol.BlockPos, maxReach float32) bool {
@@ -63,11 +75,19 @@ func pickStandTargetNear(origin mgl32.Vec3, pos protocol.BlockPos, maxReach floa
 	}
 }
 
-// ensureReachableForNoteBlock checks if pos is already within reach; if so, it
-// returns (false, true) without moving. Only when out of reach does it pathfind
-// toward a spot between pos and origin, stopping as soon as pos enters reach.
+// ensureReachableForNoteBlock checks if pos is already within interact reach (7.5m);
+// if so, it returns (false, true) without moving. Only when out of reach does it
+// pathfind toward a spot between pos and origin, stopping as soon as pos enters reach.
 func (b *Bot) ensureReachableForNoteBlock(ctx context.Context, pos protocol.BlockPos, origin mgl32.Vec3) (moved bool, ok bool) {
-	maxReach := b.noteFloorMaxReach()
+	return b.ensureReachableWithLimit(ctx, pos, origin, b.noteFloorInteractReach())
+}
+
+// ensureReachableForBuild uses the stricter block-placement reach (5.5m survival / 7.0m creative).
+func (b *Bot) ensureReachableForBuild(ctx context.Context, pos protocol.BlockPos, origin mgl32.Vec3) (moved bool, ok bool) {
+	return b.ensureReachableWithLimit(ctx, pos, origin, b.noteFloorBuildReach())
+}
+
+func (b *Bot) ensureReachableWithLimit(ctx context.Context, pos protocol.BlockPos, origin mgl32.Vec3, maxReach float32) (moved bool, ok bool) {
 	b.mu.Lock()
 	curPos := b.pos
 	connected := b.conn != nil

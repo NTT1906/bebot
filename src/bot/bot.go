@@ -85,6 +85,7 @@ type noteFloorQueueEntry struct {
 	Path     string
 	Mode     string
 	Unsafe   bool
+	Turbo    bool
 	SpeedTPS float64
 }
 
@@ -152,10 +153,12 @@ type Bot struct {
 	noteBlockPitches             map[protocol.BlockPos]int
 	noteSpamCancel               context.CancelFunc
 	noteLeftQueue                []protocol.BlockPos
+	creativeBreakQueue           []protocol.BlockPos
 	noteFloorBlocks              []protocol.BlockPos
 	noteFloorMap                 map[int]protocol.BlockPos
 	noteFloorMultiMap            map[uint32]protocol.BlockPos
 	noteFloorMode                string
+	noteFloorLayout              string
 	noteFloorCancel              context.CancelFunc
 	noteFloorGen                 uint64
 	noteFloorDone                chan struct{}

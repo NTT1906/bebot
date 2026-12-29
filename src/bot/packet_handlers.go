@@ -46,6 +46,28 @@ func (b *Bot) readPackets(c *minecraft.Conn) error {
 		case *packet.SubChunk:
 			if b.chunkCache != nil {
 				b.chunkCache.OnSubChunk(p)
+				// A fresh SubChunk response is authoritative for its 16x16x16 box;
+				// drop any older per-block UpdateBlock cache entries inside it so
+				// stale pre-clean blocks can't mask newly received air/blocks.
+				b.mu.Lock()
+				for _, entry := range p.SubChunkEntries {
+					if entry.Result != protocol.SubChunkResultSuccess &&
+						entry.Result != protocol.SubChunkResultSuccessAllAir &&
+						entry.Result != protocol.SubChunkResultIndexOutOfBounds {
+						continue
+					}
+					sx := (p.Position[0] + int32(entry.Offset[0])) * 16
+					sy := (p.Position[1] + int32(entry.Offset[1])) * 16
+					sz := (p.Position[2] + int32(entry.Offset[2])) * 16
+					for pos := range b.blockRuntimeIDs {
+						if pos.X() >= sx && pos.X() < sx+16 &&
+							pos.Y() >= sy && pos.Y() < sy+16 &&
+							pos.Z() >= sz && pos.Z() < sz+16 {
+							delete(b.blockRuntimeIDs, pos)
+						}
+					}
+				}
+				b.mu.Unlock()
 				b.onChunkDataUpdated()
 			}
 		case *packet.UpdateBlock:

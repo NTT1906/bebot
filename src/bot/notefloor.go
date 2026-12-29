@@ -112,9 +112,9 @@ func (b *Bot) scanNoteFloorBlocks(radius int) ([]protocol.BlockPos, error) {
 	eyePos := b.pos
 	cc := b.chunkCache
 	reg := b.blockRegistry
-	maxReach := float32(5.5)
+	maxReach := float32(7.5)
 	if b.gameMode == 1 || b.gameMode == 4 {
-		maxReach = 7.0
+		maxReach = 7.5
 	}
 	b.mu.Unlock()
 
@@ -188,7 +188,7 @@ func (b *Bot) ensureNoteFloorBlocks() ([]protocol.BlockPos, error) {
 	if len(blocks) > 0 {
 		return blocks, nil
 	}
-	scanned, err := b.scanNoteFloorBlocks(5)
+	scanned, err := b.scanNoteFloorBlocks(8)
 	if err != nil {
 		return nil, err
 	}
@@ -212,6 +212,10 @@ func (b *Bot) snapshotNoteBlockPitches() map[protocol.BlockPos]int {
 }
 
 func (b *Bot) tuneNoteFloorMono(ctx context.Context, song notefloor.Song, unsafe bool) (map[int]protocol.BlockPos, []int, error) {
+	return b.tuneNoteFloorMonoMode(ctx, song, unsafe, false)
+}
+
+func (b *Bot) tuneNoteFloorMonoMode(ctx context.Context, song notefloor.Song, unsafe, turbo bool) (map[int]protocol.BlockPos, []int, error) {
 	blocks, err := b.ensureNoteFloorBlocks()
 	if err != nil {
 		return nil, nil, err
@@ -229,6 +233,7 @@ func (b *Bot) tuneNoteFloorMono(ctx context.Context, song notefloor.Song, unsafe
 	origin := b.computeNoteFloorOrigin(blocks)
 	movedAny := false
 	var skipped []int
+	var turboJobs []noteFloorTuneJob
 	availIdx := 0
 	for _, p := range stillNeed {
 		if ctx.Err() != nil {
@@ -256,11 +261,22 @@ func (b *Bot) tuneNoteFloorMono(ctx context.Context, song notefloor.Song, unsafe
 			skipped = append(skipped, p)
 			continue
 		}
+		if turbo {
+			turboJobs = append(turboJobs, noteFloorTuneJob{pos: pos, targetPitch: p})
+			result[p] = pos
+			continue
+		}
 		if err := b.tuneSingleBlockToPitch(ctx, pos, p, unsafe); err != nil {
 			b.returnToOriginIfMoved(ctx, origin, movedAny)
 			return nil, nil, err
 		}
 		result[p] = pos
+	}
+	if turbo && len(turboJobs) > 0 {
+		if err := b.tuneNoteBlocksTurbo(ctx, turboJobs); err != nil {
+			b.returnToOriginIfMoved(ctx, origin, movedAny)
+			return nil, nil, err
+		}
 	}
 	b.returnToOriginIfMoved(ctx, origin, movedAny)
 
@@ -271,6 +287,10 @@ func (b *Bot) tuneNoteFloorMono(ctx context.Context, song notefloor.Song, unsafe
 }
 
 func (b *Bot) tuneNoteFloorMultiple(ctx context.Context, song notefloor.Song, unsafe bool) (map[uint32]protocol.BlockPos, []notefloor.Note, error) {
+	return b.tuneNoteFloorMultipleMode(ctx, song, unsafe, false)
+}
+
+func (b *Bot) tuneNoteFloorMultipleMode(ctx context.Context, song notefloor.Song, unsafe, turbo bool) (map[uint32]protocol.BlockPos, []notefloor.Note, error) {
 	blocks, err := b.ensureNoteFloorBlocks()
 	if err != nil {
 		return nil, nil, err
@@ -297,6 +317,7 @@ func (b *Bot) tuneNoteFloorMultiple(ctx context.Context, song notefloor.Song, un
 	origin := b.computeNoteFloorOrigin(blocks)
 	movedAny := false
 	var skipped []notefloor.Note
+	var turboJobs []noteFloorTuneJob
 	instCursor := make(map[int]int)
 	for _, n := range stillNeed {
 		if ctx.Err() != nil {
@@ -327,11 +348,22 @@ func (b *Bot) tuneNoteFloorMultiple(ctx context.Context, song notefloor.Song, un
 			skipped = append(skipped, n)
 			continue
 		}
+		if turbo {
+			turboJobs = append(turboJobs, noteFloorTuneJob{pos: pos, targetPitch: n.Pitch})
+			result[notefloor.NoteKey(n.Inst, n.Pitch)] = pos
+			continue
+		}
 		if err := b.tuneSingleBlockToPitch(ctx, pos, n.Pitch, unsafe); err != nil {
 			b.returnToOriginIfMoved(ctx, origin, movedAny)
 			return nil, nil, err
 		}
 		result[notefloor.NoteKey(n.Inst, n.Pitch)] = pos
+	}
+	if turbo && len(turboJobs) > 0 {
+		if err := b.tuneNoteBlocksTurbo(ctx, turboJobs); err != nil {
+			b.returnToOriginIfMoved(ctx, origin, movedAny)
+			return nil, nil, err
+		}
 	}
 	b.returnToOriginIfMoved(ctx, origin, movedAny)
 
@@ -460,7 +492,7 @@ func (b *Bot) analyseNoteFloorSong(songPath string, doScan bool) {
 		return
 	}
 
-	blocks, err := b.scanNoteFloorBlocks(5)
+	blocks, err := b.scanNoteFloorBlocks(8)
 	if err != nil {
 		b.reply("[NoteFloor] Scan failed: " + err.Error())
 		return
@@ -477,7 +509,7 @@ func (b *Bot) analyseNoteFloorSong(songPath string, doScan bool) {
 	var missingParts []string
 	for _, inst := range insts {
 		need := len(byInst[inst])
-		if inst < 0 || inst > 15 {
+		if inst < 0 || inst > notefloor.MaxInstrumentID() {
 			customIgnored += need
 			continue
 		}
@@ -493,7 +525,7 @@ func (b *Bot) analyseNoteFloorSong(songPath string, doScan bool) {
 
 	customNote := ""
 	if customIgnored > 0 {
-		customNote = fmt.Sprintf(" (%d custom >15 ignored)", customIgnored)
+		customNote = fmt.Sprintf(" (%d custom >%d ignored)", customIgnored, notefloor.MaxInstrumentID())
 	}
 	if totalMissing == 0 {
 		b.reply(fmt.Sprintf("[NoteFloor] Scan (%d blocks): all %d required note(s) covered (0 to add)%s.",
@@ -555,6 +587,7 @@ func (b *Bot) resolveNoteFloorSongArgs(args []string) (string, []string, bool, e
 //	notefloor scan [radius]
 //	notefloor set <x1 y1 z1> <x2 y2 z2>
 //	notefloor mode <mono|multiple>
+//	notefloor layout <v1|v2>
 //	notefloor list [dir]
 //	notefloor analyse <path | dir num> [scan]
 //	notefloor build <path | dir num | inst count>
@@ -565,7 +598,7 @@ func (b *Bot) resolveNoteFloorSongArgs(args []string) (string, []string, bool, e
 //	notefloor stop
 func isNoteFloorSubcommand(s string) bool {
 	switch s {
-	case "stop", "cancel", "mode", "status", "scan", "set", "list",
+	case "stop", "cancel", "mode", "layout", "status", "scan", "set", "list",
 		"ff", "fastforward", "fast-forward", "seek", "skip",
 		"analyse", "analyze", "build", "create", "setup",
 		"queue", "playlist", "q", "tune", "play":
@@ -597,7 +630,7 @@ func normalizeNoteFloorTrailingAction(args []string) []string {
 
 func (b *Bot) noteFloorCmd(args []string) {
 	if len(args) == 0 {
-		b.reply("Usage: notefloor <scan|set|mode|list|analyse|build|tune|play|queue|ff|status|stop> ...")
+		b.reply("Usage: notefloor <scan|set|mode|layout|list|analyse|build|tune|play|queue|ff|status|stop> ...")
 		return
 	}
 
@@ -609,6 +642,37 @@ func (b *Bot) noteFloorCmd(args []string) {
 			b.reply("[NoteFloor] Stopped.")
 		} else {
 			b.reply("[NoteFloor] Not running.")
+		}
+	case "layout":
+		if len(args) < 2 {
+			b.mu.Lock()
+			l := b.noteFloorLayout
+			cfg := b.cfg
+			b.mu.Unlock()
+			if l == "" {
+				l = config.NoteFloorLayout(cfg)
+			}
+			if l == "v2" {
+				b.reply("[NoteFloor] Layout: v2 (walkable 4-gap: Y=60, 63, 67, 70 relative to feet; 2-block gap to move).")
+			} else {
+				b.reply("[NoteFloor] Layout: v1 (boxed 3-gap: Y=62, 65, 68, 71 for max reach).")
+			}
+			return
+		}
+		l := strings.ToLower(strings.TrimSpace(args[1]))
+		switch l {
+		case "v1", "boxed", "default":
+			b.mu.Lock()
+			b.noteFloorLayout = "v1"
+			b.mu.Unlock()
+			b.reply("[NoteFloor] Layout set to v1 (boxed 3-gap, e.g. Y=62, 65, 68, 71).")
+		case "v2", "walk", "walkable":
+			b.mu.Lock()
+			b.noteFloorLayout = "v2"
+			b.mu.Unlock()
+			b.reply("[NoteFloor] Layout set to v2 (walkable 4-gap, e.g. Y=60, 63, 67, 70; 2-block gap above feet layer).")
+		default:
+			b.reply("Usage: notefloor layout <v1|v2>")
 		}
 	case "mode":
 		if len(args) < 2 {
@@ -649,7 +713,7 @@ func (b *Bot) noteFloorCmd(args []string) {
 		b.reply(fmt.Sprintf("[NoteFloor] mode=%s blocks=%d tuned_mono=%d tuned_multi=%d active=%v",
 			mode, nBlocks, nMap, nMulti, active))
 	case "scan":
-		radius := 5
+		radius := 8
 		if len(args) >= 2 {
 			if r, err := strconv.Atoi(args[1]); err == nil && r > 0 {
 				radius = r
@@ -841,10 +905,10 @@ func (b *Bot) noteFloorCmd(args []string) {
 			return
 		}
 		b.runNoteFloorTask(sub == "play", func(ctx context.Context, seekCh <-chan time.Duration) {
-			b.runSingleNoteFloorSong(ctx, seekCh, song, entry.Mode, entry.Unsafe, tickDur, loop, sub == "tune")
+			b.runSingleNoteFloorSong(ctx, seekCh, song, entry.Mode, entry.Unsafe, entry.Turbo, tickDur, loop, sub == "tune")
 		})
 	default:
-		b.reply("Usage: notefloor <scan|set|mode|list|analyse|build|tune|play|queue|ff|status|stop> ...")
+		b.reply("Usage: notefloor <scan|set|mode|layout|list|analyse|build|tune|play|queue|ff|status|stop> ...")
 	}
 }
 
@@ -857,6 +921,7 @@ func (b *Bot) parseNoteFloorPlayArgs(args []string) (noteFloorQueueEntry, bool, 
 		mode = config.NoteFloorMode(cfg)
 	}
 	unsafe := false
+	turbo := false
 	loop := false
 	var speedTPS float64
 	resolvedPath, remainingArgs, resolved, err := b.resolveNoteFloorSongArgs(args)
@@ -878,8 +943,12 @@ func (b *Bot) parseNoteFloorPlayArgs(args []string) (noteFloorQueueEntry, bool, 
 			mode = "multiple"
 		case "unsafe", "fast", "true":
 			unsafe = true
+		case "unsafe2", "unsafe-unsafe", "turbo", "burst":
+			unsafe = true
+			turbo = true
 		case "safe", "false":
 			unsafe = false
+			turbo = false
 		case "loop", "repeat":
 			loop = true
 		default:
@@ -898,6 +967,7 @@ func (b *Bot) parseNoteFloorPlayArgs(args []string) (noteFloorQueueEntry, bool, 
 		Path:     songPath,
 		Mode:     mode,
 		Unsafe:   unsafe,
+		Turbo:    turbo,
 		SpeedTPS: speedTPS,
 	}, loop, nil
 }
@@ -921,7 +991,7 @@ func loadNoteFloorSongWithSpeed(songPath string, speedTPS float64) (notefloor.So
 	return song, tickDur, nil
 }
 
-func (b *Bot) runSingleNoteFloorSong(ctx context.Context, seekCh <-chan time.Duration, song notefloor.Song, mode string, unsafe bool, tickDur time.Duration, loop, tuneOnly bool) bool {
+func (b *Bot) runSingleNoteFloorSong(ctx context.Context, seekCh <-chan time.Duration, song notefloor.Song, mode string, unsafe, turbo bool, tickDur time.Duration, loop, tuneOnly bool) bool {
 	var pitchMap map[int]protocol.BlockPos
 	var multiMap map[uint32]protocol.BlockPos
 	var fireFn func(ev notefloor.Event, scratch []protocol.BlockPos) []protocol.BlockPos
@@ -929,7 +999,7 @@ func (b *Bot) runSingleNoteFloorSong(ctx context.Context, seekCh <-chan time.Dur
 		b.reply(fmt.Sprintf("[NoteFloor] Tuning %d note(s) [multiple] for %q...", len(song.UsedNotes), song.Name))
 		var skipped []notefloor.Note
 		var err error
-		multiMap, skipped, err = b.tuneNoteFloorMultiple(ctx, song, unsafe)
+		multiMap, skipped, err = b.tuneNoteFloorMultipleMode(ctx, song, unsafe, turbo)
 		if err != nil {
 			if ctx.Err() == nil {
 				b.reply("[NoteFloor] Tune failed: " + err.Error())
@@ -964,7 +1034,7 @@ func (b *Bot) runSingleNoteFloorSong(ctx context.Context, seekCh <-chan time.Dur
 		b.reply(fmt.Sprintf("[NoteFloor] Tuning %d unique pitch(es) [mono] for %q...", len(song.UsedPitches), song.Name))
 		var skipped []int
 		var err error
-		pitchMap, skipped, err = b.tuneNoteFloorMono(ctx, song, unsafe)
+		pitchMap, skipped, err = b.tuneNoteFloorMonoMode(ctx, song, unsafe, turbo)
 		if err != nil {
 			if ctx.Err() == nil {
 				b.reply("[NoteFloor] Tune failed: " + err.Error())
@@ -1078,7 +1148,7 @@ func (b *Bot) startNoteFloorQueue() {
 			if remaining > 0 {
 				b.reply(fmt.Sprintf("[NoteFloor] Queue: now playing %q (%d more queued).", song.Name, remaining))
 			}
-			b.runSingleNoteFloorSong(ctx, seekCh, song, entry.Mode, entry.Unsafe, tickDur, false, false)
+			b.runSingleNoteFloorSong(ctx, seekCh, song, entry.Mode, entry.Unsafe, entry.Turbo, tickDur, false, false)
 		}
 	})
 }

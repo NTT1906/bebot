@@ -179,7 +179,7 @@ func (b *Bot) placeBlockInternal(targetPos protocol.BlockPos, quiet bool) bool {
 		return false
 	}
 
-	// 3. Verify reach distance (Vanilla reach: 5.0 blocks in survival, 6.5 in creative)
+	// 3. Verify reach distance (Vanilla reach: 5.0 blocks in survival, 7.0 in creative)
 	centerTarget := mgl32.Vec3{float32(targetPos.X()) + 0.5, float32(targetPos.Y()) + 0.5, float32(targetPos.Z()) + 0.5}
 	eyePos := b.pos
 	frac := b.pos.Y() - float32(math.Floor(float64(b.pos.Y())))
@@ -190,7 +190,7 @@ func (b *Bot) placeBlockInternal(targetPos protocol.BlockPos, quiet bool) bool {
 	dist := float32(math.Sqrt(float64(diff.Dot(diff))))
 	maxReach := float32(5.0)
 	if gameMode == 1 || gameMode == 4 {
-		maxReach = 6.5
+		maxReach = 7.0
 	}
 	if dist > maxReach+1.0 {
 		b.mu.Unlock()
@@ -290,11 +290,12 @@ func (b *Bot) placeBlockInternal(targetPos protocol.BlockPos, quiet bool) bool {
 	for _, cand := range candidates {
 		var rid uint32
 		var known bool
-		if b.chunkCache != nil && b.chunkCache.IsEnabled() {
+		// Check live UpdateBlock state (blockRuntimeIDs) first so recently broken
+		// blocks (e.g. after `nf build clean`) aren't mistaken for solid neighbors
+		// from a stale chunkCache snapshot.
+		rid, known = b.blockRuntimeIDs[cand.neighborOf]
+		if !known && b.chunkCache != nil && b.chunkCache.IsEnabled() {
 			rid, known = b.chunkCache.BlockAt(cand.neighborOf)
-		}
-		if !known {
-			rid, known = b.blockRuntimeIDs[cand.neighborOf]
 		}
 		if known && rid != 0 && (b.mineAirRuntimeIDs == nil || !b.mineAirRuntimeIDs[rid]) {
 			clickedBlockPos = cand.neighborOf
@@ -376,7 +377,7 @@ func (b *Bot) placeBlockInternal(targetPos protocol.BlockPos, quiet bool) bool {
 			sentViaAuth = true
 			break
 		}
-		time.Sleep(15 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond)
 	}
 
 	// Only send explicit InventoryTransaction if moveTick did not consume placePending.
@@ -410,7 +411,7 @@ func (b *Bot) placeBlockInternal(targetPos protocol.BlockPos, quiet bool) bool {
 	// (like `cage`) see the new block as a solid neighbor and don't race HeldItem count.
 	confirmed := false
 	if upCh != nil {
-		waitDeadline := time.Now().Add(200 * time.Millisecond)
+		waitDeadline := time.Now().Add(150 * time.Millisecond)
 		for time.Now().Before(waitDeadline) {
 			b.mu.Lock()
 			rid, ok := b.blockRuntimeIDs[targetPos]
