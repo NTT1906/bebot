@@ -47,22 +47,31 @@ var nbsInstrumentInfo = []struct {
 	name       string
 	underBlock string
 }{
-	{"harp", "any/dirt"},
-	{"bass", "wood/planks"},
-	{"basedrum", "stone"},
-	{"snare", "sand/gravel"},
-	{"hat", "glass"},
-	{"guitar", "wool"},
-	{"flute", "clay"},
-	{"bell", "gold_block"},
-	{"chime", "packed_ice"},
-	{"xylophone", "bone_block"},
-	{"iron_xylophone", "iron_block"},
-	{"cow_bell", "soul_sand"},
-	{"didgeridoo", "pumpkin"},
-	{"bit", "emerald_block"},
-	{"banjo", "hay_block"},
-	{"pling", "glowstone"},
+	{"harp", "any/dirt"},                      // 0: piano / harp (F#3-F#5)
+	{"bass", "wood/planks"},                   // 1: string bass / double bass (F#1-F#3)
+	{"basedrum", "stone"},                     // 2: bass drum / kick (~F#1-D#3)
+	{"snare", "sand/gravel"},                  // 3: snare drum (~F3-F5)
+	{"hat", "glass"},                          // 4: hi-hat / clicks & sticks (~A3-A5)
+	{"guitar", "wool"},                        // 5: acoustic guitar / harpsichord (F#2-F#4)
+	{"flute", "clay"},                         // 6: flute (F#4-F#6; BE also honeycomb/infested/resin)
+	{"bell", "gold_block"},                    // 7: bell / glockenspiel (F#5-F#7)
+	{"chime", "packed_ice"},                   // 8: chime / celesta (F#5-F#7)
+	{"xylophone", "bone_block"},               // 9: xylophone (F#5-F#7)
+	{"iron_xylophone", "iron_block"},          // 10: vibraphone / iron xylophone (F#3-F#5)
+	{"cow_bell", "soul_sand"},                 // 11: cowbell (F#4-F#6)
+	{"didgeridoo", "pumpkin"},                 // 12: didgeridoo (F#1-F#3)
+	{"bit", "emerald_block"},                  // 13: square wave / synth / clarinet (F#3-F#5)
+	{"banjo", "hay_block"},                    // 14: banjo (F#3-F#5)
+	{"pling", "glowstone"},                    // 15: 60's electric piano / synth pling (F#3-F#5)
+	{"trumpet", "copper_block"},               // 16: trumpet (F#3-F#5, unoxidized copper)
+	{"trumpet_exposed", "exposed_copper"},     // 17: exposed trumpet / distorted trumpet / cornet (F#3-F#5)
+	{"trumpet_weathered", "weathered_copper"}, // 18: weathered trumpet / trombone (F#2-F#4)
+	{"trumpet_oxidized", "oxidized_copper"},   // 19: oxidized trumpet / distorted trombone / euphonium (F#2-F#4)
+}
+
+// MaxInstrumentID returns the highest supported built-in instrument ID.
+func MaxInstrumentID() int {
+	return len(nbsInstrumentInfo) - 1
 }
 
 // InstrumentName returns the human-readable name for a vanilla/custom instrument ID.
@@ -82,7 +91,7 @@ func InstrumentUnderBlock(inst int) string {
 }
 
 // InstrumentFromUnderBlock maps the block directly beneath a noteblock
-// to its NBS/Bedrock instrument ID (0..15).
+// to its NBS/Bedrock instrument ID (0..19).
 func InstrumentFromUnderBlock(blockName string) int {
 	b := strings.ToLower(strings.TrimPrefix(blockName, "minecraft:"))
 	switch {
@@ -90,9 +99,9 @@ func InstrumentFromUnderBlock(blockName string) int {
 		return 0
 	case b == "gold_block":
 		return 7 // bell
-	case b == "clay":
+	case b == "clay", b == "honeycomb_block", strings.HasPrefix(b, "infested_"), b == "resin_block":
 		return 6 // flute
-	case b == "packed_ice", b == "blue_ice":
+	case strings.Contains(b, "packed_ice"), b == "blue_ice", b == "brittle_ice", b == "icicle", b == "ice_crystal":
 		return 8 // chime
 	case strings.Contains(b, "wool"):
 		return 5 // guitar
@@ -128,21 +137,30 @@ func InstrumentFromUnderBlock(blockName string) int {
 		strings.Contains(b, "quartz"), strings.Contains(b, "prismarine"), strings.Contains(b, "purpur"),
 		strings.Contains(b, "end_stone"), strings.Contains(b, "ore"), b == "bedrock", b == "tuff":
 		return 2 // basedrum
+	case strings.Contains(b, "exposed_copper"):
+		return 17 // trumpet_exposed
+	case strings.Contains(b, "weathered_copper"):
+		return 18 // trumpet_weathered
+	case strings.Contains(b, "oxidized_copper"):
+		return 19 // trumpet_oxidized
+	case strings.Contains(b, "copper"):
+		return 16 // trumpet
 	default:
 		return 0 // harp
 	}
 }
 
-// ParseInstrumentArg parses a numeric ID (0..15), instrument name, or under-block alias.
+// ParseInstrumentArg parses a numeric ID (0..19), instrument name, or under-block alias.
 func ParseInstrumentArg(raw string) (int, bool) {
 	s := strings.ToLower(strings.TrimSpace(raw))
+	maxInst := MaxInstrumentID()
 	if n, err := strconv.Atoi(s); err == nil {
-		if n >= 0 && n <= 15 {
+		if n >= 0 && n <= maxInst {
 			return n, true
 		}
 		return 0, false
 	}
-	for i := 0; i <= 15; i++ {
+	for i := 0; i <= maxInst; i++ {
 		if strings.EqualFold(InstrumentName(i), s) {
 			return i, true
 		}
@@ -178,6 +196,14 @@ func ParseInstrumentArg(raw string) (int, bool) {
 		return 14, true
 	case "glowstone":
 		return 15, true
+	case "copper", "copper_block", "waxed_copper", "waxed_copper_block":
+		return 16, true
+	case "exposed_copper", "waxed_exposed_copper":
+		return 17, true
+	case "weathered_copper", "waxed_weathered_copper":
+		return 18, true
+	case "oxidized_copper", "waxed_oxidized_copper":
+		return 19, true
 	}
 	return 0, false
 }
@@ -307,13 +333,15 @@ func ParseNBSSong(data []byte, path string) (Song, error) {
 		return Song{}, err
 	}
 	var version uint8
+	vanillaCount := uint8(16)
 	var layerCount uint16
 	if first == 0 {
 		version, err = readU8()
 		if err != nil {
 			return Song{}, err
 		}
-		if _, err := readU8(); err != nil {
+		vanillaCount, err = readU8()
+		if err != nil {
 			return Song{}, err
 		}
 		if version >= 3 {
@@ -438,10 +466,17 @@ func ParseNBSSong(data []byte, path string) (Song, error) {
 				continue
 			}
 
+			inst := int(instU8)
+			if maxVanilla := MaxInstrumentID(); inst >= int(vanillaCount) && inst <= maxVanilla {
+				// Shift custom instruments from older NBS files (e.g. vanilla_cnt=16) past
+				// built-in trumpet IDs (16..19) so custom .ogg sounds aren't mistaken for trumpets.
+				inst = maxVanilla + 1 + (inst - int(vanillaCount))
+			}
+
 			rawNotes = append(rawNotes, rawNBSNote{
 				tick:  tick,
 				layer: layer,
-				inst:  int(instU8),
+				inst:  inst,
 				pitch: FoldNBSKeyToPitch(int(key)),
 			})
 		}
