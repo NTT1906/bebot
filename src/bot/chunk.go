@@ -644,6 +644,7 @@ func readVarint32(r *bytes.Reader) (int32, error) {
 func (b *Bot) requestSubChunks(center protocol.SubChunkPos, offsets []protocol.SubChunkOffset) {
 	b.mu.Lock()
 	c := b.conn
+	dim := b.dimension
 	logReq := tracePackets && config.DebugDumpPacketSubChunkRequestOn(b.cfg)
 	b.mu.Unlock()
 	if c == nil || len(offsets) == 0 {
@@ -651,7 +652,7 @@ func (b *Bot) requestSubChunks(center protocol.SubChunkPos, offsets []protocol.S
 	}
 
 	pk := &packet.SubChunkRequest{
-		Dimension: 0,
+		Dimension: dim,
 		Position:  center,
 		Offsets:   offsets,
 	}

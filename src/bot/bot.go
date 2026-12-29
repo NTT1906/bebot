@@ -142,6 +142,7 @@ type Bot struct {
 	isSleeping                   bool
 	entityID                     uint64
 	entityUniqueID               int64
+	dimension                    int32
 	gameMode                     int32
 	serverAuthoritativeInventory bool
 	itemRequestID                int32
@@ -566,6 +567,19 @@ func (b *Bot) actualAirRIDLocked() uint32 {
 }
 
 // ActualAirRID returns the active runtime ID representing minecraft:air.
+func dimensionName(dim int32) string {
+	switch dim {
+	case 0:
+		return "overworld"
+	case 1:
+		return "nether"
+	case 2:
+		return "end"
+	default:
+		return fmt.Sprintf("dim_%d", dim)
+	}
+}
+
 // applyGameModeUpdate updates b.gameMode and clears mode-specific queues immediately.
 func (b *Bot) applyGameModeUpdate(gameMode int32, source string) {
 	b.mu.Lock()
@@ -587,6 +601,52 @@ func (b *Bot) applyGameModeUpdate(gameMode int32, source string) {
 		b.reply("[NoteFloor] Stopped playback: switched to Creative mode (left-click destroys note blocks).")
 	}
 	log.Printf("bebot: received %s: gameMode=%d\n", source, gameMode)
+}
+
+// handleChangeDimension resets world caches and stops active world-coordinate
+// tasks when the bot transitions between dimensions (Overworld/Nether/End).
+func (b *Bot) handleChangeDimension(p *packet.ChangeDimension) {
+	b.stopNoteFloor()
+	b.stopNoteSpam()
+	b.stopPath()
+	b.stopBreaking()
+
+	b.mu.Lock()
+	b.dimension = p.Dimension
+	b.pos = p.Position
+	b.blockRuntimeIDs = make(map[protocol.BlockPos]uint32)
+	b.noteFloorBlocks = nil
+	b.noteFloorMap = make(map[int]protocol.BlockPos)
+	b.noteFloorMultiMap = make(map[uint32]protocol.BlockPos)
+	b.noteBlockPitches = make(map[protocol.BlockPos]int)
+	b.noteLeftQueue = nil
+	b.creativeBreakQueue = nil
+	b.mineActive = false
+	b.mineFaceAccurate = false
+	b.mineQueue = nil
+	b.mineCurrent = nil
+	b.mineStuckTicks = 0
+	cc := b.chunkCache
+	chunkOn := cc != nil && cc.IsEnabled()
+	var subPos protocol.SubChunkPos
+	var missing []protocol.SubChunkOffset
+	if chunkOn {
+		subPos = protocol.SubChunkPos{
+			int32(math.Floor(float64(p.Position.X()))) >> 4,
+			int32(math.Floor(float64(p.Position.Y()))) >> 4,
+			int32(math.Floor(float64(p.Position.Z()))) >> 4,
+		}
+		cc.Disable()
+		cc.Enable(subPos)
+		missing = cc.MissingOffsets()
+	}
+	b.mu.Unlock()
+
+	if chunkOn && len(missing) > 0 {
+		b.requestSubChunks(subPos, missing)
+	}
+	log.Printf("bebot: changed dimension to %s (%d) at (%.1f, %.1f, %.1f)\n",
+		dimensionName(p.Dimension), p.Dimension, p.Position.X(), p.Position.Y(), p.Position.Z())
 }
 
 func (b *Bot) ActualAirRID() uint32 {

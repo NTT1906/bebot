@@ -251,6 +251,7 @@ DiscoveryLoop:
 	b.stopNoteSpam()
 	game := c.GameData()
 	b.entityUniqueID = game.EntityUniqueID
+	b.dimension = game.Dimension
 	b.offlineSayNoOp = game.PlayerPermissions < 2
 	b.offlineMeNoOp = false
 	b.serverAuthoritativeInventory = game.ServerAuthoritativeInventory
@@ -481,6 +482,7 @@ func (b *Bot) connect(ctx context.Context) error {
 	b.stopNoteSpam()
 	game := c.GameData()
 	b.entityUniqueID = game.EntityUniqueID
+	b.dimension = game.Dimension
 	b.offlineSayNoOp = game.PlayerPermissions < 2
 	b.offlineMeNoOp = false
 	b.serverAuthoritativeInventory = game.ServerAuthoritativeInventory

@@ -196,7 +196,11 @@ func (b *Bot) useItemInHand() {
 }
 
 func (b *Bot) coords() {
-	log.Printf("bebot: bot @ (%.1f, %.1f, %.1f)\n", b.pos.X(), b.pos.Y(), b.pos.Z())
+	b.mu.Lock()
+	pos := b.pos
+	dim := b.dimension
+	b.mu.Unlock()
+	log.Printf("bebot: bot @ (%.1f, %.1f, %.1f) [%s]\n", pos.X(), pos.Y(), pos.Z(), dimensionName(dim))
 	b.nearby()
 }
 
@@ -229,6 +233,7 @@ func (b *Bot) statusCmd() {
 	serverSpeed := b.serverSpeed
 	serverSpeedKnown := b.serverSpeedKnown
 	gm := b.gameMode
+	dim := b.dimension
 	op := !b.offlineSayNoOp
 	playersCount := len(b.players)
 
@@ -260,6 +265,7 @@ func (b *Bot) statusCmd() {
 	if b.pathGapJumpSprint {
 		flags = append(flags, "sprinting")
 	}
+	flags = append(flags, "dim="+dimensionName(dim))
 	if b.isSleeping {
 		flags = append(flags, "sleeping")
 	}

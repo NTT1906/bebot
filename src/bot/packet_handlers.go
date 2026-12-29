@@ -481,6 +481,8 @@ func (b *Bot) readPackets(c *minecraft.Conn) error {
 			if isSelf {
 				b.applyGameModeUpdate(p.GameType, "UpdatePlayerGameType")
 			}
+		case *packet.ChangeDimension:
+			b.handleChangeDimension(p)
 		case *packet.Respawn:
 			if p.State == packet.RespawnStateReadyToSpawn {
 				log.Printf("bebot: respawn state=%d position=(%.2f, %.2f, %.2f)\n", p.State, p.Position.X(), p.Position.Y(), p.Position.Z())
