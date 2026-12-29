@@ -24,8 +24,10 @@ func (b *Bot) runNoteFloorTask(withSeek bool, fn func(ctx context.Context, seekC
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	var seekCh chan time.Duration
+	var pauseCh chan bool
 	if withSeek {
 		seekCh = make(chan time.Duration, 4)
+		pauseCh = make(chan bool, 4)
 	}
 	b.mu.Lock()
 	b.noteFloorGen++
@@ -33,6 +35,9 @@ func (b *Bot) runNoteFloorTask(withSeek bool, fn func(ctx context.Context, seekC
 	b.noteFloorCancel = cancel
 	b.noteFloorDone = done
 	b.noteFloorSeekCh = seekCh
+	b.noteFloorPauseCh = pauseCh
+	b.noteFloorPaused = false
+	b.noteFloorPausedAt = time.Time{}
 	b.mu.Unlock()
 
 	go func() {
@@ -43,6 +48,9 @@ func (b *Bot) runNoteFloorTask(withSeek bool, fn func(ctx context.Context, seekC
 				b.noteFloorCancel = nil
 				b.noteFloorDone = nil
 				b.noteFloorSeekCh = nil
+				b.noteFloorPauseCh = nil
+				b.noteFloorPaused = false
+				b.noteFloorPausedAt = time.Time{}
 			}
 			b.mu.Unlock()
 			close(done)
@@ -61,8 +69,11 @@ func (b *Bot) stopNoteFloor() bool {
 		b.noteFloorCancel = nil
 		b.noteFloorDone = nil
 		b.noteFloorSeekCh = nil
+		b.noteFloorPauseCh = nil
 	}
 	b.noteFloorPlayer = nil
+	b.noteFloorPaused = false
+	b.noteFloorPausedAt = time.Time{}
 	b.noteLeftQueue = nil
 	b.mu.Unlock()
 	if player != nil {
@@ -630,7 +641,7 @@ func (b *Bot) resolveNoteFloorSongArgs(args []string) (string, []string, bool, e
 //	notefloor stop
 func isNoteFloorSubcommand(s string) bool {
 	switch s {
-	case "stop", "cancel", "mode", "layout", "status", "scan", "set", "list",
+	case "stop", "cancel", "pause", "resume", "unpause", "mode", "layout", "status", "scan", "set", "list",
 		"ff", "fastforward", "fast-forward", "seek", "skip",
 		"analyse", "analyze", "build", "create", "setup",
 		"queue", "playlist", "q", "tune", "play":
@@ -662,7 +673,7 @@ func normalizeNoteFloorTrailingAction(args []string) []string {
 
 func (b *Bot) noteFloorCmd(args []string) {
 	if len(args) == 0 {
-		b.reply("Usage: notefloor <scan|set|mode|layout|list|analyse|build|tune|play|queue|ff|status|stop> ...")
+		b.reply("Usage: notefloor <scan|set|mode|layout|list|analyse|build|tune|play|pause|resume|queue|ff|status|stop> ...")
 		return
 	}
 
@@ -674,6 +685,84 @@ func (b *Bot) noteFloorCmd(args []string) {
 			b.reply("[NoteFloor] Stopped.")
 		} else {
 			b.reply("[NoteFloor] Not running.")
+		}
+	case "pause":
+		b.mu.Lock()
+		active := b.noteFloorCancel != nil
+		state := b.noteFloorState
+		player := b.noteFloorPlayer
+		pauseCh := b.noteFloorPauseCh
+		paused := b.noteFloorPaused
+		if !active || (state != "playing" && state != "paused") {
+			b.mu.Unlock()
+			b.reply("[NoteFloor] Not playing.")
+			return
+		}
+		if paused || (player != nil && player.paused) {
+			b.mu.Unlock()
+			b.reply("[NoteFloor] Already paused (use 'nf resume').")
+			return
+		}
+		b.noteFloorPaused = true
+		b.noteFloorPausedAt = time.Now()
+		b.noteFloorState = "paused"
+		if player != nil {
+			player.paused = true
+			b.mu.Unlock()
+			b.reply("[NoteFloor] Paused.")
+			return
+		}
+		b.mu.Unlock()
+		if pauseCh == nil {
+			b.reply("[NoteFloor] Not playing.")
+			return
+		}
+		select {
+		case pauseCh <- true:
+			b.reply("[NoteFloor] Paused.")
+		default:
+			b.reply("[NoteFloor] Pause busy, try again.")
+		}
+	case "resume", "unpause":
+		b.mu.Lock()
+		active := b.noteFloorCancel != nil
+		state := b.noteFloorState
+		player := b.noteFloorPlayer
+		pauseCh := b.noteFloorPauseCh
+		paused := b.noteFloorPaused
+		pausedAt := b.noteFloorPausedAt
+		if !active || (state != "playing" && state != "paused") {
+			b.mu.Unlock()
+			b.reply("[NoteFloor] Not playing.")
+			return
+		}
+		if !paused && (player == nil || !player.paused) {
+			b.mu.Unlock()
+			b.reply("[NoteFloor] Not paused.")
+			return
+		}
+		b.noteFloorPaused = false
+		b.noteFloorPausedAt = time.Time{}
+		b.noteFloorState = "playing"
+		if !pausedAt.IsZero() && !b.noteFloorStartedAt.IsZero() {
+			b.noteFloorStartedAt = b.noteFloorStartedAt.Add(time.Since(pausedAt))
+		}
+		if player != nil {
+			player.paused = false
+			b.mu.Unlock()
+			b.reply("[NoteFloor] Resumed.")
+			return
+		}
+		b.mu.Unlock()
+		if pauseCh == nil {
+			b.reply("[NoteFloor] Not playing.")
+			return
+		}
+		select {
+		case pauseCh <- false:
+			b.reply("[NoteFloor] Resumed.")
+		default:
+			b.reply("[NoteFloor] Resume busy, try again.")
 		}
 	case "layout":
 		if len(args) < 2 {
@@ -737,13 +826,56 @@ func (b *Bot) noteFloorCmd(args []string) {
 		nMulti := len(b.noteFloorMultiMap)
 		mode := b.noteFloorMode
 		cfg := b.cfg
+		state := b.noteFloorState
+		tunedSong := b.noteFloorTunedSong
+		curSong := b.noteFloorCurrentSong
+		startedAt := b.noteFloorStartedAt
+		pausedAt := b.noteFloorPausedAt
+		totalDur := b.noteFloorTotalDur
+		player := b.noteFloorPlayer
+		var nextSong string
+		if len(b.noteFloorQueue) > 0 {
+			nextSong = filepath.Base(b.noteFloorQueue[0].Path)
+		}
 		active := b.noteFloorCancel != nil
 		b.mu.Unlock()
 		if mode == "" {
 			mode = config.NoteFloorMode(cfg)
 		}
-		b.reply(fmt.Sprintf("[NoteFloor] mode=%s blocks=%d tuned_mono=%d tuned_multi=%d active=%v",
-			mode, nBlocks, nMap, nMulti, active))
+		if !active || state == "" {
+			state = "idle"
+		}
+		if tunedSong == "" {
+			tunedSong = "none"
+		}
+		if nextSong == "" {
+			nextSong = "none"
+		}
+		formatMMSS := func(d time.Duration) string {
+			if d < 0 {
+				d = 0
+			}
+			sec := int(d.Round(time.Second) / time.Second)
+			return fmt.Sprintf("%02d:%02d", sec/60, sec%60)
+		}
+		if state == "playing" || state == "paused" || state == "tuning" {
+			var elapsed time.Duration
+			if player != nil {
+				elapsed = player.elapsed
+			} else if !startedAt.IsZero() && state == "paused" && !pausedAt.IsZero() {
+				elapsed = pausedAt.Sub(startedAt)
+			} else if !startedAt.IsZero() && state == "playing" {
+				elapsed = time.Since(startedAt)
+			}
+			if curSong == "" {
+				curSong = tunedSong
+			}
+			b.reply(fmt.Sprintf("[NoteFloor] %s %q | %s / %s | next=%s | tuned=%q | mode=%s blocks=%d (mono=%d multi=%d)",
+				state, curSong, formatMMSS(elapsed), formatMMSS(totalDur), nextSong, tunedSong, mode, nBlocks, nMap, nMulti))
+		} else {
+			b.reply(fmt.Sprintf("[NoteFloor] idle | tuned=%q | next=%s | mode=%s blocks=%d (mono=%d multi=%d)",
+				tunedSong, nextSong, mode, nBlocks, nMap, nMulti))
+		}
 	case "scan":
 		radius := 8
 		if len(args) >= 2 {
@@ -919,7 +1051,28 @@ func (b *Bot) noteFloorCmd(args []string) {
 		b.noteFloorQueueCmd(args[1:])
 	case "tune", "play":
 		if len(args) < 2 {
-			b.reply(fmt.Sprintf("Usage: notefloor %s <path | dir num> [mono|multiple] [unsafe] [tps] [loop]", sub))
+			b.reply(fmt.Sprintf("Usage: notefloor %s <path | dir list | dir num> [mono|multiple] [unsafe] [tps] [loop]", sub))
+			return
+		}
+		if len(args) >= 3 && strings.EqualFold(args[len(args)-1], "list") {
+			dir := strings.Trim(strings.Join(args[1:len(args)-1], " "), "\"'")
+			if dir == "" {
+				dir = "song"
+			}
+			files, err := b.listNoteFloorSongs(dir)
+			if err != nil {
+				b.reply("[NoteFloor] List failed: " + err.Error())
+				return
+			}
+			if len(files) == 0 {
+				b.reply(fmt.Sprintf("[NoteFloor] No .nbs or .json files found in %q.", dir))
+				return
+			}
+			var items []string
+			for i, f := range files {
+				items = append(items, fmt.Sprintf("%d: %s", i+1, filepath.Base(f)))
+			}
+			b.reply(fmt.Sprintf("[NoteFloor] %s (%d): %s", dir, len(files), strings.Join(items, " | ")))
 			return
 		}
 		entry, loop, err := b.parseNoteFloorPlayArgs(args[1:])
@@ -940,7 +1093,7 @@ func (b *Bot) noteFloorCmd(args []string) {
 			b.runSingleNoteFloorSong(ctx, seekCh, song, entry.Mode, entry.Unsafe, entry.Turbo, tickDur, loop, sub == "tune")
 		})
 	default:
-		b.reply("Usage: notefloor <scan|set|mode|layout|list|analyse|build|tune|play|queue|ff|status|stop> ...")
+		b.reply("Usage: notefloor <scan|set|mode|layout|list|analyse|build|tune|play|pause|resume|queue|ff|status|stop> ...")
 	}
 }
 
@@ -1033,6 +1186,25 @@ func (b *Bot) runSingleNoteFloorSong(ctx context.Context, seekCh <-chan time.Dur
 			return false
 		}
 	}
+	var totalDur time.Duration
+	if len(song.Events) > 0 {
+		totalDur = time.Duration(song.Events[len(song.Events)-1].Tick) * tickDur
+	}
+	b.mu.Lock()
+	b.noteFloorState = "tuning"
+	b.noteFloorCurrentSong = song.Name
+	b.noteFloorTotalDur = totalDur
+	b.noteFloorStartedAt = time.Time{}
+	b.mu.Unlock()
+	defer func() {
+		b.mu.Lock()
+		if b.noteFloorCurrentSong == song.Name {
+			b.noteFloorState = ""
+			b.noteFloorStartedAt = time.Time{}
+		}
+		b.mu.Unlock()
+	}()
+
 	var pitchMap map[int]protocol.BlockPos
 	var multiMap map[uint32]protocol.BlockPos
 	var fireFn func(ev notefloor.Event, scratch []protocol.BlockPos) []protocol.BlockPos
@@ -1099,12 +1271,17 @@ func (b *Bot) runSingleNoteFloorSong(ctx context.Context, seekCh <-chan time.Dur
 			return scratch
 		}
 	}
+	b.mu.Lock()
+	b.noteFloorTunedSong = song.Name
+	b.mu.Unlock()
 	if tuneOnly {
 		return true
 	}
 
 	b.mu.Lock()
 	syncTick := config.NoteFloorSyncTickOn(b.cfg)
+	b.noteFloorState = "playing"
+	b.noteFloorStartedAt = time.Now()
 	b.mu.Unlock()
 
 	loopNote := ""
@@ -1149,8 +1326,11 @@ func (b *Bot) runSingleNoteFloorSong(ctx context.Context, seekCh <-chan time.Dur
 	}
 
 	b.reply(fmt.Sprintf("[NoteFloor] Playing %q [%s] (%d events, %.2f TPS%s)...", song.Name, mode, len(song.Events), song.TempoTPS, loopNote))
+	b.mu.Lock()
+	pauseCh := b.noteFloorPauseCh
+	b.mu.Unlock()
 	var scratch []protocol.BlockPos
-	notefloor.PlayEvents(ctx, seekCh, song, tickDur, loop, func(ev notefloor.Event) {
+	notefloor.PlayEventsWithPause(ctx, seekCh, pauseCh, song, tickDur, loop, func(ev notefloor.Event) {
 		scratch = fireFn(ev, scratch)
 	})
 	if ctx.Err() == nil {

@@ -17,6 +17,7 @@ type noteFloorTickPlayer struct {
 	elapsed  time.Duration
 	started  bool
 	eventIdx int
+	paused   bool
 	pitchMap map[int]protocol.BlockPos
 	multiMap map[uint32]protocol.BlockPos
 	done     chan struct{}
@@ -64,6 +65,10 @@ func (b *Bot) tickNoteFloorPlayer() {
 		b.mu.Unlock()
 		p.closeDone()
 		b.reply("[NoteFloor] Stopped playback: switched to Creative mode (left-click destroys note blocks).")
+		return
+	}
+	if p.paused {
+		b.mu.Unlock()
 		return
 	}
 	if !p.started {

@@ -128,6 +128,12 @@ func ResetReusableTimer(t *time.Timer, d time.Duration) {
 // PlayEvents drives timed playback of song events, supporting seek/fast-forward
 // deltas via seekCh, optional looping, and cancellation via ctx.
 func PlayEvents(ctx context.Context, seekCh <-chan time.Duration, song Song, tickDur time.Duration, loop bool, fireFn func(ev Event)) {
+	PlayEventsWithPause(ctx, seekCh, nil, song, tickDur, loop, fireFn)
+}
+
+// PlayEventsWithPause drives timed playback of song events with pause/resume
+// support via pauseCh (true pauses, false resumes).
+func PlayEventsWithPause(ctx context.Context, seekCh <-chan time.Duration, pauseCh <-chan bool, song Song, tickDur time.Duration, loop bool, fireFn func(ev Event)) {
 	timer := time.NewTimer(0)
 	if !timer.Stop() {
 		select {
@@ -136,6 +142,37 @@ func PlayEvents(ctx context.Context, seekCh <-chan time.Duration, song Song, tic
 		}
 	}
 	defer timer.Stop()
+
+	applySeek := func(startTime time.Time, delta time.Duration, now time.Time, i int) (time.Time, int) {
+		startTime = startTime.Add(-delta)
+		if delta < 0 {
+			j := 0
+			for j < len(song.Events) && startTime.Add(time.Duration(song.Events[j].Tick)*tickDur).Before(now) {
+				j++
+			}
+			return startTime, j
+		}
+		for i < len(song.Events) && !startTime.Add(time.Duration(song.Events[i].Tick)*tickDur).After(now) {
+			i++
+		}
+		return startTime, i
+	}
+
+	waitPaused := func(startTime time.Time, i int) (time.Time, int, bool) {
+		pausedAt := time.Now()
+		for {
+			select {
+			case <-ctx.Done():
+				return startTime, i, false
+			case p := <-pauseCh:
+				if !p {
+					return startTime.Add(time.Since(pausedAt)), i, true
+				}
+			case delta := <-seekCh:
+				startTime, i = applySeek(startTime, delta, pausedAt, i)
+			}
+		}
+	}
 
 	for {
 		startTime := time.Now()
@@ -151,40 +188,33 @@ func PlayEvents(ctx context.Context, seekCh <-chan time.Duration, song Song, tic
 				select {
 				case <-ctx.Done():
 					return
-				case delta := <-seekCh:
-					startTime = startTime.Add(-delta)
-					if delta < 0 {
-						now := time.Now()
-						j := 0
-						for j < len(song.Events) && startTime.Add(time.Duration(song.Events[j].Tick)*tickDur).Before(now) {
-							j++
+				case p := <-pauseCh:
+					if p {
+						var ok bool
+						startTime, i, ok = waitPaused(startTime, i)
+						if !ok {
+							return
 						}
-						i = j
 						continue
 					}
-					now := time.Now()
-					for i < len(song.Events) && !startTime.Add(time.Duration(song.Events[i].Tick)*tickDur).After(now) {
-						i++
-					}
+				case delta := <-seekCh:
+					startTime, i = applySeek(startTime, delta, time.Now(), i)
 					continue
 				case <-timer.C:
 				}
 			}
 			select {
-			case delta := <-seekCh:
-				startTime = startTime.Add(-delta)
-				now := time.Now()
-				if delta < 0 {
-					j := 0
-					for j < len(song.Events) && startTime.Add(time.Duration(song.Events[j].Tick)*tickDur).Before(now) {
-						j++
+			case p := <-pauseCh:
+				if p {
+					var ok bool
+					startTime, i, ok = waitPaused(startTime, i)
+					if !ok {
+						return
 					}
-					i = j
 					continue
 				}
-				for i < len(song.Events) && !startTime.Add(time.Duration(song.Events[i].Tick)*tickDur).After(now) {
-					i++
-				}
+			case delta := <-seekCh:
+				startTime, i = applySeek(startTime, delta, time.Now(), i)
 				continue
 			default:
 			}
@@ -202,6 +232,14 @@ func PlayEvents(ctx context.Context, seekCh <-chan time.Duration, song Song, tic
 		select {
 		case <-ctx.Done():
 			return
+		case p := <-pauseCh:
+			if p {
+				var ok bool
+				startTime, i, ok = waitPaused(startTime, i)
+				if !ok {
+					return
+				}
+			}
 		case <-timer.C:
 		}
 	}

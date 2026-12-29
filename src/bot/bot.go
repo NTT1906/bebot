@@ -165,8 +165,16 @@ type Bot struct {
 	noteFloorDone                chan struct{}
 	noteFloorList                []string
 	noteFloorSeekCh              chan time.Duration
+	noteFloorPauseCh             chan bool
+	noteFloorPaused              bool
+	noteFloorPausedAt            time.Time
 	noteFloorQueue               []noteFloorQueueEntry
 	noteFloorPlayer              *noteFloorTickPlayer
+	noteFloorTunedSong           string
+	noteFloorState               string
+	noteFloorCurrentSong         string
+	noteFloorStartedAt           time.Time
+	noteFloorTotalDur            time.Duration
 	containerActive              bool
 	containerOpening             bool
 	containerContentReceived     bool
