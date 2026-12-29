@@ -240,6 +240,7 @@ DiscoveryLoop:
 	b.dynamicContainerItems = make(map[uint32][]protocol.ItemInstance)
 	b.containerRuntimeIDUpdated = make(chan uint32, 1)
 	b.blockRuntimeIDs = make(map[protocol.BlockPos]uint32)
+	b.creativeBreakQueue = nil
 	b.mineActive = false
 	b.mineFaceAccurate = false
 	b.mineQueue = nil
@@ -469,6 +470,7 @@ func (b *Bot) connect(ctx context.Context) error {
 	b.dynamicContainerItems = make(map[uint32][]protocol.ItemInstance)
 	b.containerRuntimeIDUpdated = make(chan uint32, 1)
 	b.blockRuntimeIDs = make(map[protocol.BlockPos]uint32)
+	b.creativeBreakQueue = nil
 	b.mineActive = false
 	b.mineFaceAccurate = false
 	b.mineQueue = nil

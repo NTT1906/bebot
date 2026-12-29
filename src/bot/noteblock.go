@@ -174,13 +174,7 @@ func (b *Bot) clickNoteBlock(pos protocol.BlockPos) bool {
 	b.idleYaw = yaw
 	b.idlePitch = pitch
 
-	var rid uint32
-	if b.blockRuntimeIDs != nil {
-		rid = b.blockRuntimeIDs[pos]
-	}
-	if rid == 0 && b.chunkCache != nil && b.chunkCache.IsEnabled() {
-		rid, _ = b.chunkCache.BlockAt(pos)
-	}
+	rid, _ := b.blockRuntimeIDLocked(pos)
 
 	txData := protocol.UseItemTransactionData{
 		ActionType:       protocol.UseItemActionClickBlock,
@@ -251,13 +245,7 @@ func (b *Bot) sendNoteBlockClick(pos protocol.BlockPos, flush bool) bool {
 	b.idleYaw = yaw
 	b.idlePitch = pitch
 
-	var rid uint32
-	if b.blockRuntimeIDs != nil {
-		rid = b.blockRuntimeIDs[pos]
-	}
-	if rid == 0 && b.chunkCache != nil && b.chunkCache.IsEnabled() {
-		rid, _ = b.chunkCache.BlockAt(pos)
-	}
+	rid, _ := b.blockRuntimeIDLocked(pos)
 
 	txData := protocol.UseItemTransactionData{
 		ActionType:       protocol.UseItemActionClickBlock,
@@ -304,7 +292,7 @@ func (b *Bot) queueNoteBlockLeftClick(pos protocol.BlockPos, count int) bool {
 		count = 1
 	}
 	b.mu.Lock()
-	if b.conn == nil {
+	if b.conn == nil || b.gameMode == 1 || b.gameMode == 4 {
 		b.mu.Unlock()
 		return false
 	}
@@ -323,7 +311,7 @@ func (b *Bot) queueNoteBlockLeftClicks(positions []protocol.BlockPos) bool {
 		return true
 	}
 	b.mu.Lock()
-	if b.conn == nil {
+	if b.conn == nil || b.gameMode == 1 || b.gameMode == 4 {
 		b.mu.Unlock()
 		return false
 	}

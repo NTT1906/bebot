@@ -274,8 +274,8 @@ func (b *Bot) tryInteractDoorLocked(pos protocol.BlockPos) {
 	b.lastDoorInteractPos = pos
 	b.lastDoorInteractTick = b.tick
 	face := determineBlockFace(b.pos, pos)
-	rid := b.blockRuntimeIDs[pos]
-	if rid == 0 && b.chunkCache != nil && b.chunkCache.IsEnabled() {
+	rid, ridOK := b.blockRuntimeIDs[pos]
+	if !ridOK && b.chunkCache != nil && b.chunkCache.IsEnabled() {
 		rid, _ = b.chunkCache.BlockAt(pos)
 	}
 	b.placePending = &protocol.UseItemTransactionData{
@@ -338,8 +338,9 @@ func (b *Bot) tryScaffoldPlaceLocked(targetPos protocol.BlockPos) {
 		if b.getBlockTypeLocked(np) != pathfind.BlockAir {
 			clickedPos = np
 			clickedFace = nb.face
-			neighborRID = b.blockRuntimeIDs[np]
-			if neighborRID == 0 && b.chunkCache != nil && b.chunkCache.IsEnabled() {
+			var nrOK bool
+			neighborRID, nrOK = b.blockRuntimeIDs[np]
+			if !nrOK && b.chunkCache != nil && b.chunkCache.IsEnabled() {
 				neighborRID, _ = b.chunkCache.BlockAt(np)
 			}
 			break

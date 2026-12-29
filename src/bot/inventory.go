@@ -456,9 +456,9 @@ func (b *Bot) interactBed(pos protocol.BlockPos) {
 	}
 	hotbarSlot := b.hotbarSlot
 	heldItem := b.heldItem
-	curRuntimeID := b.blockRuntimeIDs[pos]
-	if curRuntimeID == 0 && b.chunkCache != nil && b.chunkCache.IsEnabled() {
-		if rid, ok := b.chunkCache.BlockAt(pos); ok && rid != 0 {
+	curRuntimeID, curKnown := b.blockRuntimeIDs[pos]
+	if !curKnown && b.chunkCache != nil && b.chunkCache.IsEnabled() {
+		if rid, ok := b.chunkCache.BlockAt(pos); ok {
 			curRuntimeID = rid
 		}
 	}

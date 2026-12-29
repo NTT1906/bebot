@@ -78,7 +78,14 @@ func (b *Bot) ChunkStatus() (bool, int, protocol.SubChunkPos) {
 
 // ChunkBlockAt implements commands.BotAPI.
 func (b *Bot) ChunkBlockAt(pos protocol.BlockPos) (uint32, bool) {
-	return b.chunkCache.BlockAt(pos)
+	b.mu.Lock()
+	rid, ok := b.blockRuntimeIDs[pos]
+	cc := b.chunkCache
+	b.mu.Unlock()
+	if ok {
+		return rid, true
+	}
+	return cc.BlockAt(pos)
 }
 
 // ConfigState implements commands.BotAPI.

@@ -49,7 +49,7 @@ func (b *Bot) blockNameAt(pos protocol.BlockPos) (string, bool) {
 }
 
 func (b *Bot) breakBlockWait(ctx context.Context, pos protocol.BlockPos) bool {
-	if name, ok := b.blockNameAt(pos); ok && (name == "" || name == "air") {
+	if name, ok := b.blockNameAt(pos); ok && isAirBlockName(name) {
 		return true
 	}
 	b.mu.Lock()
@@ -71,7 +71,7 @@ func (b *Bot) breakBlockWait(ctx context.Context, pos protocol.BlockPos) bool {
 			b.stopBreaking()
 			return false
 		}
-		if name, ok := b.blockNameAt(pos); ok && (name == "" || name == "air") {
+		if name, ok := b.blockNameAt(pos); ok && isAirBlockName(name) {
 			b.stopBreaking()
 			// Wait a few server ticks so any in-flight PredictDestroyBlock /
 			// UseItemActionBreakBlock / AbortBreak packet finishes on BDS before
@@ -92,7 +92,7 @@ func (b *Bot) breakBlockWait(ctx context.Context, pos protocol.BlockPos) bool {
 	}
 	b.stopBreaking()
 	name, ok := b.blockNameAt(pos)
-	return ok && (name == "" || name == "air")
+	return ok && isAirBlockName(name)
 }
 
 func (b *Bot) countNoteBlocksInInv() int {
@@ -154,7 +154,7 @@ func (b *Bot) placeBlockWithMatch(ctx context.Context, pos protocol.BlockPos, ma
 
 func isSolidSupportBlock(clean string) bool {
 	b := strings.TrimPrefix(strings.ToLower(clean), "minecraft:")
-	if b == "" || strings.HasSuffix(b, "air") || notefloor.IsGravityBlock(b) {
+	if isAirBlockName(clean) || notefloor.IsGravityBlock(clean) {
 		return false
 	}
 	switch b {
@@ -170,7 +170,7 @@ func isSolidSupportBlock(clean string) bool {
 
 func (b *Bot) buildNoteBlockUnder(ctx context.Context, pos protocol.BlockPos, inst int) error {
 	above := protocol.BlockPos{pos.X(), pos.Y() + 1, pos.Z()}
-	if name, ok := b.blockNameAt(above); ok && name != "" && name != "air" {
+	if name, ok := b.blockNameAt(above); ok && !isAirBlockName(name) {
 		if !b.breakBlockWait(ctx, above) {
 			return fmt.Errorf("failed clearing block above (%d,%d,%d)", above.X(), above.Y(), above.Z())
 		}
@@ -178,18 +178,18 @@ func (b *Bot) buildNoteBlockUnder(ctx context.Context, pos protocol.BlockPos, in
 
 	under := protocol.BlockPos{pos.X(), pos.Y() - 1, pos.Z()}
 	underName, underKnown := b.blockNameAt(under)
-	needUnderReplace := !underKnown || underName == "" || underName == "air" ||
+	needUnderReplace := !underKnown || isAirBlockName(underName) ||
 		notefloor.InstrumentFromUnderBlock(underName) != inst
 
 	if !needUnderReplace {
 		return nil
 	}
-	if curName, ok := b.blockNameAt(pos); ok && curName != "" && curName != "air" && curName != "noteblock" && curName != "note_block" {
+	if curName, ok := b.blockNameAt(pos); ok && !isAirBlockName(curName) && curName != "noteblock" && curName != "note_block" {
 		if !b.breakBlockWait(ctx, pos) {
 			return fmt.Errorf("failed breaking (%d,%d,%d)", pos.X(), pos.Y(), pos.Z())
 		}
 	}
-	if underKnown && underName != "" && underName != "air" {
+	if underKnown && !isAirBlockName(underName) {
 		if !b.breakBlockWait(ctx, under) {
 			return fmt.Errorf("failed breaking under-block (%d,%d,%d)", under.X(), under.Y(), under.Z())
 		}
@@ -232,7 +232,7 @@ func (b *Bot) buildNoteBlockTop(ctx context.Context, pos protocol.BlockPos) erro
 	if curKnown && (curName == "noteblock" || curName == "note_block") {
 		return nil
 	}
-	if curKnown && curName != "" && curName != "air" {
+	if curKnown && !isAirBlockName(curName) {
 		if !b.breakBlockWait(ctx, pos) {
 			return fmt.Errorf("failed breaking (%d,%d,%d)", pos.X(), pos.Y(), pos.Z())
 		}
@@ -322,11 +322,11 @@ func (b *Bot) startNoteFloorClean() {
 			// so BDS processes StartBreak + PredictDestroyBlock via the official tick flow.
 			var allBreak []protocol.BlockPos
 			for _, pos := range targets {
-				if name, ok := b.blockNameAt(pos); ok && name != "" && name != "air" {
+				if name, ok := b.blockNameAt(pos); ok && !isAirBlockName(name) {
 					allBreak = append(allBreak, pos)
 				}
 				under := protocol.BlockPos{pos.X(), pos.Y() - 1, pos.Z()}
-				if uName, ok := b.blockNameAt(under); ok && uName != "" && uName != "air" {
+				if uName, ok := b.blockNameAt(under); ok && !isAirBlockName(uName) {
 					allBreak = append(allBreak, under)
 				}
 			}
@@ -368,7 +368,7 @@ func (b *Bot) startNoteFloorClean() {
 				b.refreshNoteFloorChunks(ctx, eyePos)
 				var remaining []protocol.BlockPos
 				for _, bp := range allBreak {
-					if name, ok := b.blockNameAt(bp); ok && name != "" && name != "air" {
+					if name, ok := b.blockNameAt(bp); ok && !isAirBlockName(name) {
 						remaining = append(remaining, bp)
 					}
 				}
@@ -380,7 +380,7 @@ func (b *Bot) startNoteFloorClean() {
 			}
 			broken = len(targets)
 			for _, pos := range targets {
-				if name, ok := b.blockNameAt(pos); ok && name != "" && name != "air" {
+				if name, ok := b.blockNameAt(pos); ok && !isAirBlockName(name) {
 					broken--
 				}
 			}
@@ -390,11 +390,11 @@ func (b *Bot) startNoteFloorClean() {
 					b.reply(fmt.Sprintf("[NoteFloor] Clean stopped after %d/%d note block(s).", broken, len(targets)))
 					return
 				}
-				if name, ok := b.blockNameAt(pos); ok && name != "" && name != "air" {
+				if name, ok := b.blockNameAt(pos); ok && !isAirBlockName(name) {
 					b.breakBlockWait(ctx, pos)
 				}
 				under := protocol.BlockPos{pos.X(), pos.Y() - 1, pos.Z()}
-				if uName, ok := b.blockNameAt(under); ok && uName != "" && uName != "air" {
+				if uName, ok := b.blockNameAt(under); ok && !isAirBlockName(uName) {
 					if isPosWithinReach(eyePos, under, maxReach) {
 						b.breakBlockWait(ctx, under)
 					}
@@ -531,7 +531,7 @@ func (b *Bot) startNoteFloorBuild(args []string) {
 					x := bx + dx
 					z := bz + dz
 					feetY := int32(math.Floor(float64(eyePos.Y()) - 1.62))
-					if x == bx && z == bz && (layerY == feetY || layerY == feetY+1) {
+					if x == bx && z == bz && (layerY == feetY || layerY == feetY+1 || layerY-1 == feetY || layerY-1 == feetY+1) {
 						continue
 					}
 					pos := protocol.BlockPos{x, layerY, z}
@@ -543,7 +543,7 @@ func (b *Bot) startNoteFloorBuild(args []string) {
 					diff := center.Sub(eyePos)
 					dist := float32(math.Sqrt(float64(diff.Dot(diff))))
 					name, known := b.blockNameAt(pos)
-					if known && (name == "" || name == "air") {
+					if known && isAirBlockName(name) {
 						air = append(air, candSpot{pos: pos, dist: dist})
 					} else if existingMap[pos] && isSong {
 						inst := blockInst[pos]
@@ -633,6 +633,10 @@ func (b *Bot) startNoteFloorBuild(args []string) {
 			}
 			inst := blockInst[pos]
 			if haveByInst[inst] > needByInst[inst] {
+				under := protocol.BlockPos{pos.X(), pos.Y() - 1, pos.Z()}
+				if !isPosWithinReach(eyePos, pos, maxReach) || !isPosWithinReach(eyePos, under, maxReach) {
+					continue
+				}
 				center := mgl32.Vec3{float32(pos.X()) + 0.5, float32(pos.Y()) + 0.5, float32(pos.Z()) + 0.5}
 				diff := center.Sub(eyePos)
 				dist := float32(math.Sqrt(float64(diff.Dot(diff))))
@@ -756,6 +760,7 @@ func (b *Bot) startNoteFloorBuild(args []string) {
 			}
 		}
 
+		var missingParts []string
 		for _, req := range reqs {
 			for c := 0; c < req.count; c++ {
 				var chosen protocol.BlockPos
@@ -771,15 +776,21 @@ func (b *Bot) startNoteFloorBuild(args []string) {
 					chosen, found = pickForInst(req.inst, false)
 				}
 				if !found {
-					b.reply(fmt.Sprintf("[NoteFloor] Build stopped after %d/%d block(s): no more reachable floor spots across %s.",
-						len(builtSpots), totalReq, layersDesc))
-					return
+					missingParts = append(missingParts, fmt.Sprintf("%s +%d", notefloor.InstrumentName(req.inst), req.count-c))
+					break
 				}
 				reserveSpot(chosen, req.inst)
 				builtSpots = append(builtSpots, struct {
 					pos  protocol.BlockPos
 					inst int
 				}{pos: chosen, inst: req.inst})
+			}
+		}
+		if len(missingParts) > 0 {
+			b.reply(fmt.Sprintf("[NoteFloor] Planned %d/%d block(s) across %s (still need: %s).",
+				len(builtSpots), totalReq, layersDesc, strings.Join(missingParts, ", ")))
+			if len(builtSpots) == 0 {
+				return
 			}
 		}
 
@@ -794,13 +805,13 @@ func (b *Bot) startNoteFloorBuild(args []string) {
 			above := protocol.BlockPos{bs.pos.X(), bs.pos.Y() + 1, bs.pos.Z()}
 			under := protocol.BlockPos{bs.pos.X(), bs.pos.Y() - 1, bs.pos.Z()}
 			aboveSolid := false
-			if name, ok := b.blockNameAt(above); ok && name != "" && name != "air" {
+			if name, ok := b.blockNameAt(above); ok && !isAirBlockName(name) {
 				aboveSolid = true
 			}
 			underName, underKnown := b.blockNameAt(under)
-			needUnderBreak := underKnown && underName != "" && underName != "air" && notefloor.InstrumentFromUnderBlock(underName) != bs.inst
+			needUnderBreak := underKnown && !isAirBlockName(underName) && notefloor.InstrumentFromUnderBlock(underName) != bs.inst
 			curName, curKnown := b.blockNameAt(bs.pos)
-			needPosBreak := curKnown && curName != "" && curName != "air" && curName != "noteblock" && curName != "note_block"
+			needPosBreak := curKnown && !isAirBlockName(curName) && curName != "noteblock" && curName != "note_block"
 			if !aboveSolid && !needUnderBreak && !needPosBreak {
 				continue
 			}
@@ -928,6 +939,7 @@ func (b *Bot) startNoteFloorBuild(args []string) {
 			}
 			placedOK := false
 			var lastErr error
+			var prevErr error
 			curPos := bs.pos
 			for attempt := 0; attempt < 4; attempt++ {
 				if ctx.Err() != nil {
@@ -958,8 +970,9 @@ func (b *Bot) startNoteFloorBuild(args []string) {
 						break
 					}
 				}
+				prevErr = lastErr
 				log.Printf("bebot: [NoteFloor] under-block (%d,%d,%d) failed (%v); trying fallback spot\n",
-					curPos.X(), curPos.Y(), curPos.Z(), lastErr)
+					curPos.X(), curPos.Y(), curPos.Z(), prevErr)
 				var alt protocol.BlockPos
 				var ok bool
 				if bs.inst == 3 {
@@ -979,7 +992,7 @@ func (b *Bot) startNoteFloorBuild(args []string) {
 			}
 			if !placedOK {
 				log.Printf("bebot: [NoteFloor] skipping %s after failed under-block attempts (%v)\n",
-					notefloor.InstrumentName(bs.inst), lastErr)
+					notefloor.InstrumentName(bs.inst), prevErr)
 				continue
 			}
 		}
@@ -993,7 +1006,7 @@ func (b *Bot) startNoteFloorBuild(args []string) {
 		for _, bs := range underReady {
 			under := protocol.BlockPos{bs.pos.X(), bs.pos.Y() - 1, bs.pos.Z()}
 			uName, uKnown := b.blockNameAt(under)
-			if !uKnown || uName == "" || uName == "air" || notefloor.InstrumentFromUnderBlock(uName) != bs.inst {
+			if !uKnown || isAirBlockName(uName) || notefloor.InstrumentFromUnderBlock(uName) != bs.inst {
 				retryUnder = append(retryUnder, bs)
 			}
 		}
@@ -1016,7 +1029,7 @@ func (b *Bot) startNoteFloorBuild(args []string) {
 				return
 			}
 			under := protocol.BlockPos{bs.pos.X(), bs.pos.Y() - 1, bs.pos.Z()}
-			if uName, uKnown := b.blockNameAt(under); !uKnown || uName == "" || uName == "air" {
+			if uName, uKnown := b.blockNameAt(under); !uKnown || isAirBlockName(uName) {
 				// Never place a floating noteblock without its under-block.
 				continue
 			}
@@ -1057,7 +1070,7 @@ func (b *Bot) startNoteFloorBuild(args []string) {
 			for _, bs := range placedSpots {
 				under := protocol.BlockPos{bs.pos.X(), bs.pos.Y() - 1, bs.pos.Z()}
 				uName, uKnown := b.blockNameAt(under)
-				if !uKnown || uName == "" || uName == "air" || notefloor.InstrumentFromUnderBlock(uName) != bs.inst {
+				if !uKnown || isAirBlockName(uName) || notefloor.InstrumentFromUnderBlock(uName) != bs.inst {
 					repair = append(repair, bs)
 					continue
 				}

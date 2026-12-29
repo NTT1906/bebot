@@ -42,6 +42,18 @@ func (b *Bot) readPackets(c *minecraft.Conn) error {
 		case *packet.LevelChunk:
 			if b.chunkCache != nil {
 				b.chunkCache.OnLevelChunk(p)
+				// A fresh LevelChunk column is authoritative for its 16x16 XZ column;
+				// drop older per-block UpdateBlock overrides inside it.
+				sx := p.Position[0] * 16
+				sz := p.Position[1] * 16
+				b.mu.Lock()
+				for pos := range b.blockRuntimeIDs {
+					if pos.X() >= sx && pos.X() < sx+16 &&
+						pos.Z() >= sz && pos.Z() < sz+16 {
+						delete(b.blockRuntimeIDs, pos)
+					}
+				}
+				b.mu.Unlock()
 			}
 		case *packet.SubChunk:
 			if b.chunkCache != nil {
@@ -461,10 +473,14 @@ func (b *Bot) readPackets(c *minecraft.Conn) error {
 		case *packet.HurtArmour:
 			log.Printf("bebot: armour damage cause=%d damage=%d slots=0x%x\n", p.Cause, p.Damage, p.ArmourSlots)
 		case *packet.SetPlayerGameType:
+			b.applyGameModeUpdate(p.GameType, "SetPlayerGameType")
+		case *packet.UpdatePlayerGameType:
 			b.mu.Lock()
-			b.gameMode = p.GameType
+			isSelf := p.PlayerUniqueID == b.entityUniqueID
 			b.mu.Unlock()
-			log.Printf("bebot: received SetPlayerGameType: gameMode=%d\n", p.GameType)
+			if isSelf {
+				b.applyGameModeUpdate(p.GameType, "UpdatePlayerGameType")
+			}
 		case *packet.Respawn:
 			if p.State == packet.RespawnStateReadyToSpawn {
 				log.Printf("bebot: respawn state=%d position=(%.2f, %.2f, %.2f)\n", p.State, p.Position.X(), p.Position.Y(), p.Position.Z())

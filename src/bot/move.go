@@ -676,7 +676,9 @@ func (b *Bot) moveTick(c *minecraft.Conn, jump bool) protocol.InputFlags {
 
 	b.mu.Lock()
 	var cbQueue []protocol.BlockPos
-	if len(b.creativeBreakQueue) > 0 && (b.gameMode == 1 || b.gameMode == 4) {
+	if len(b.creativeBreakQueue) > 0 && b.gameMode != 1 && b.gameMode != 4 {
+		b.creativeBreakQueue = nil
+	} else if len(b.creativeBreakQueue) > 0 && (b.gameMode == 1 || b.gameMode == 4) {
 		room := (96 - len(actions)) / 2
 		if room > 32 {
 			room = 32

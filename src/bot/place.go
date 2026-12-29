@@ -202,14 +202,16 @@ func (b *Bot) placeBlockInternal(targetPos protocol.BlockPos, quiet bool) bool {
 	}
 
 	// 4. Check if target block position is already occupied
-	// A: Check if local cache knows this block and it is not air
+	// A: Check if local cache knows this block and it is not air.
+	// Read live UpdateBlock state (blockRuntimeIDs) first so stale chunkCache entries
+	// can't mask newly broken air blocks (including network-hashed air RIDs).
 	var targetRID uint32
 	var targetKnown bool
-	if b.chunkCache != nil && b.chunkCache.IsEnabled() {
-		targetRID, targetKnown = b.chunkCache.BlockAt(targetPos)
-	}
-	if !targetKnown {
+	if b.blockRuntimeIDs != nil {
 		targetRID, targetKnown = b.blockRuntimeIDs[targetPos]
+	}
+	if !targetKnown && b.chunkCache != nil && b.chunkCache.IsEnabled() {
+		targetRID, targetKnown = b.chunkCache.BlockAt(targetPos)
 	}
 	if targetKnown {
 		isAir := targetRID == 0 || (b.mineAirRuntimeIDs != nil && b.mineAirRuntimeIDs[targetRID])
@@ -385,7 +387,7 @@ func (b *Bot) placeBlockInternal(targetPos protocol.BlockPos, quiet bool) bool {
 		b.mu.Lock()
 		c = b.conn
 		if c != nil {
-			if currentRID, ok := b.blockRuntimeIDs[clickedBlockPos]; ok && currentRID != 0 {
+			if currentRID, ok := b.blockRuntimeIDLocked(clickedBlockPos); ok && !b.isAirRuntimeIDLocked(currentRID) {
 				txData.BlockRuntimeID = currentRID
 			}
 			txData.Position = b.pos

@@ -566,6 +566,29 @@ func (b *Bot) actualAirRIDLocked() uint32 {
 }
 
 // ActualAirRID returns the active runtime ID representing minecraft:air.
+// applyGameModeUpdate updates b.gameMode and clears mode-specific queues immediately.
+func (b *Bot) applyGameModeUpdate(gameMode int32, source string) {
+	b.mu.Lock()
+	b.gameMode = gameMode
+	isCreative := gameMode == 1 || gameMode == 4
+	var stopPlayer *noteFloorTickPlayer
+	if isCreative {
+		b.noteLeftQueue = nil
+		if b.noteFloorPlayer != nil {
+			stopPlayer = b.noteFloorPlayer
+			b.noteFloorPlayer = nil
+		}
+	} else {
+		b.creativeBreakQueue = nil
+	}
+	b.mu.Unlock()
+	if stopPlayer != nil {
+		stopPlayer.closeDone()
+		b.reply("[NoteFloor] Stopped playback: switched to Creative mode (left-click destroys note blocks).")
+	}
+	log.Printf("bebot: received %s: gameMode=%d\n", source, gameMode)
+}
+
 func (b *Bot) ActualAirRID() uint32 {
 	b.mu.Lock()
 	defer b.mu.Unlock()

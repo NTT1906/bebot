@@ -658,7 +658,7 @@ func (b *Bot) dispatchBotCommand(cmdName string, p []string) {
 					ch := '?'
 					if !known {
 						ch = '?'
-					} else if name == "" || strings.HasSuffix(strings.ToLower(name), "air") {
+					} else if isAirBlockName(name) {
 						ch = '.'
 					} else if name == "noteblock" || name == "note_block" {
 						ch = 'N'

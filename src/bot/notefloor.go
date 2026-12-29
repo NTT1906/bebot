@@ -3,6 +3,7 @@ package bot
 import (
 	"context"
 	"fmt"
+	"log"
 	"math"
 	"os"
 	"path/filepath"
@@ -240,37 +241,52 @@ func (b *Bot) tuneNoteFloorMonoMode(ctx context.Context, song notefloor.Song, un
 			b.returnToOriginIfMoved(ctx, origin, movedAny)
 			return nil, nil, ctx.Err()
 		}
-		for availIdx < len(blocks) && usedBlocks[blocks[availIdx]] {
+		tuned := false
+		for availIdx < len(blocks) {
+			if ctx.Err() != nil {
+				b.returnToOriginIfMoved(ctx, origin, movedAny)
+				return nil, nil, ctx.Err()
+			}
+			for availIdx < len(blocks) && usedBlocks[blocks[availIdx]] {
+				availIdx++
+			}
+			if availIdx >= len(blocks) {
+				break
+			}
+			pos := blocks[availIdx]
 			availIdx++
-		}
-		if availIdx >= len(blocks) {
-			skipped = append(skipped, p)
-			continue
-		}
-		pos := blocks[availIdx]
-		availIdx++
-		usedBlocks[pos] = true
+			usedBlocks[pos] = true
 
-		if moved, ok := b.ensureReachableForNoteBlock(ctx, pos, origin); ok {
-			movedAny = movedAny || moved
-		} else if ctx.Err() != nil {
-			b.returnToOriginIfMoved(ctx, origin, movedAny)
-			return nil, nil, ctx.Err()
-		} else {
-			movedAny = movedAny || moved
-			skipped = append(skipped, p)
-			continue
-		}
-		if turbo {
-			turboJobs = append(turboJobs, noteFloorTuneJob{pos: pos, targetPitch: p})
+			if moved, ok := b.ensureReachableForNoteBlock(ctx, pos, origin); ok {
+				movedAny = movedAny || moved
+			} else if ctx.Err() != nil {
+				b.returnToOriginIfMoved(ctx, origin, movedAny)
+				return nil, nil, ctx.Err()
+			} else {
+				movedAny = movedAny || moved
+				continue
+			}
+			if turbo {
+				turboJobs = append(turboJobs, noteFloorTuneJob{pos: pos, targetPitch: p})
+				result[p] = pos
+				tuned = true
+				break
+			}
+			if err := b.tuneSingleBlockToPitch(ctx, pos, p, unsafe); err != nil {
+				if ctx.Err() != nil {
+					b.returnToOriginIfMoved(ctx, origin, movedAny)
+					return nil, nil, err
+				}
+				log.Printf("bebot: [NoteFloor] mono tune skip (%d,%d,%d): %v\n", pos.X(), pos.Y(), pos.Z(), err)
+				continue
+			}
 			result[p] = pos
-			continue
+			tuned = true
+			break
 		}
-		if err := b.tuneSingleBlockToPitch(ctx, pos, p, unsafe); err != nil {
-			b.returnToOriginIfMoved(ctx, origin, movedAny)
-			return nil, nil, err
+		if !tuned {
+			skipped = append(skipped, p)
 		}
-		result[p] = pos
 	}
 	if turbo && len(turboJobs) > 0 {
 		if err := b.tuneNoteBlocksTurbo(ctx, turboJobs); err != nil {
@@ -326,38 +342,54 @@ func (b *Bot) tuneNoteFloorMultipleMode(ctx context.Context, song notefloor.Song
 		}
 		cands := byInst[n.Inst]
 		idx := instCursor[n.Inst]
-		for idx < len(cands) && usedBlocks[cands[idx]] {
+		tuned := false
+		for idx < len(cands) {
+			if ctx.Err() != nil {
+				b.returnToOriginIfMoved(ctx, origin, movedAny)
+				return nil, nil, ctx.Err()
+			}
+			for idx < len(cands) && usedBlocks[cands[idx]] {
+				idx++
+			}
+			instCursor[n.Inst] = idx
+			if idx >= len(cands) {
+				break
+			}
+			pos := cands[idx]
 			idx++
-		}
-		instCursor[n.Inst] = idx
-		if idx >= len(cands) {
-			skipped = append(skipped, n)
-			continue
-		}
-		pos := cands[idx]
-		instCursor[n.Inst] = idx + 1
-		usedBlocks[pos] = true
+			instCursor[n.Inst] = idx
+			usedBlocks[pos] = true
 
-		if moved, ok := b.ensureReachableForNoteBlock(ctx, pos, origin); ok {
-			movedAny = movedAny || moved
-		} else if ctx.Err() != nil {
-			b.returnToOriginIfMoved(ctx, origin, movedAny)
-			return nil, nil, ctx.Err()
-		} else {
-			movedAny = movedAny || moved
-			skipped = append(skipped, n)
-			continue
-		}
-		if turbo {
-			turboJobs = append(turboJobs, noteFloorTuneJob{pos: pos, targetPitch: n.Pitch})
+			if moved, ok := b.ensureReachableForNoteBlock(ctx, pos, origin); ok {
+				movedAny = movedAny || moved
+			} else if ctx.Err() != nil {
+				b.returnToOriginIfMoved(ctx, origin, movedAny)
+				return nil, nil, ctx.Err()
+			} else {
+				movedAny = movedAny || moved
+				continue
+			}
+			if turbo {
+				turboJobs = append(turboJobs, noteFloorTuneJob{pos: pos, targetPitch: n.Pitch})
+				result[notefloor.NoteKey(n.Inst, n.Pitch)] = pos
+				tuned = true
+				break
+			}
+			if err := b.tuneSingleBlockToPitch(ctx, pos, n.Pitch, unsafe); err != nil {
+				if ctx.Err() != nil {
+					b.returnToOriginIfMoved(ctx, origin, movedAny)
+					return nil, nil, err
+				}
+				log.Printf("bebot: [NoteFloor] multi tune skip (%d,%d,%d): %v\n", pos.X(), pos.Y(), pos.Z(), err)
+				continue
+			}
 			result[notefloor.NoteKey(n.Inst, n.Pitch)] = pos
-			continue
+			tuned = true
+			break
 		}
-		if err := b.tuneSingleBlockToPitch(ctx, pos, n.Pitch, unsafe); err != nil {
-			b.returnToOriginIfMoved(ctx, origin, movedAny)
-			return nil, nil, err
+		if !tuned {
+			skipped = append(skipped, n)
 		}
-		result[notefloor.NoteKey(n.Inst, n.Pitch)] = pos
 	}
 	if turbo && len(turboJobs) > 0 {
 		if err := b.tuneNoteBlocksTurbo(ctx, turboJobs); err != nil {
@@ -443,7 +475,7 @@ func (b *Bot) tuneSingleBlockToPitch(ctx context.Context, pos protocol.BlockPos,
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if !b.clickNoteBlock(pos) {
+		if !b.clickNoteBlock(pos) && !b.clickNoteBlock(pos) {
 			return fmt.Errorf("timeout tuning (%d, %d, %d)", pos.X(), pos.Y(), pos.Z())
 		}
 		if p, ok := b.readNoteBlockPitch(pos); ok && p == targetPitch {
@@ -992,6 +1024,15 @@ func loadNoteFloorSongWithSpeed(songPath string, speedTPS float64) (notefloor.So
 }
 
 func (b *Bot) runSingleNoteFloorSong(ctx context.Context, seekCh <-chan time.Duration, song notefloor.Song, mode string, unsafe, turbo bool, tickDur time.Duration, loop, tuneOnly bool) bool {
+	if !tuneOnly {
+		b.mu.Lock()
+		isCreative := b.gameMode == 1 || b.gameMode == 4
+		b.mu.Unlock()
+		if isCreative {
+			b.reply("[NoteFloor] Refusing to play in Creative mode (left-click destroys note blocks). Switch to Survival or use 'nf tune'.")
+			return false
+		}
+	}
 	var pitchMap map[int]protocol.BlockPos
 	var multiMap map[uint32]protocol.BlockPos
 	var fireFn func(ev notefloor.Event, scratch []protocol.BlockPos) []protocol.BlockPos

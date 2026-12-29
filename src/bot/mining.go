@@ -231,10 +231,32 @@ func (b *Bot) initAirRuntimeIDs(useHashes bool) {
 	log.Printf("bebot: initialized %d air block runtime IDs (useNetworkHashes=%v): %v\n", len(ids), useHashes, ids)
 }
 
+// isAirBlockName reports whether a block identifier represents air
+// (empty, "air", or "minecraft:air"). Bedrock has no cave_air/void_air.
+func isAirBlockName(name string) bool {
+	clean := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(name)), "minecraft:")
+	return clean == "" || clean == "air"
+}
+
+// blockRuntimeIDLocked returns the most up-to-date runtime ID at pos,
+// checking live UpdateBlock overrides (blockRuntimeIDs) first with map-presence
+// semantics so hashed/zero air IDs never fall back to stale chunkCache entries.
+func (b *Bot) blockRuntimeIDLocked(pos protocol.BlockPos) (uint32, bool) {
+	if b.blockRuntimeIDs != nil {
+		if rid, ok := b.blockRuntimeIDs[pos]; ok {
+			return rid, true
+		}
+	}
+	if b.chunkCache != nil && b.chunkCache.IsEnabled() {
+		return b.chunkCache.BlockAt(pos)
+	}
+	return 0, false
+}
+
 // BlockRuntimeIDByName resolves a block namespaced identifier (with optional state properties)
 // to its Bedrock runtime network ID.
 func (b *Bot) BlockRuntimeIDByName(name string, states map[string]any) (uint32, bool) {
-	if name == "minecraft:air" || name == "air" {
+	if isAirBlockName(name) {
 		return b.ActualAirRID(), true
 	}
 
@@ -311,7 +333,7 @@ func (b *Bot) shouldFilterAreaBlockLocked(pos protocol.BlockPos, loadedPipeline 
 
 	if loadedPipeline {
 		if found {
-			if rid == 0 {
+			if b.isAirRuntimeIDLocked(rid) {
 				return true
 			}
 			if name, nameOk := b.blockRegistry.ResolveName(rid); nameOk {
@@ -321,8 +343,6 @@ func (b *Bot) shouldFilterAreaBlockLocked(pos protocol.BlockPos, loadedPipeline 
 				if !isCreative && isUnbreakableBlock(name) {
 					return true
 				}
-			} else if b.isAirRuntimeIDLocked(rid) {
-				return true
 			}
 		}
 		return false
@@ -853,7 +873,7 @@ func (b *Bot) pickNextMineBlock() *protocol.BlockPos {
 
 		if loadedPipeline {
 			if found {
-				if rid == 0 {
+				if b.isAirRuntimeIDLocked(rid) {
 					b.mineQueue = b.mineQueue[1:]
 					continue
 				}

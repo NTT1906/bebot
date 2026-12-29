@@ -283,13 +283,20 @@ func (b *Bot) findCmd(args []string) {
 	cz := int32(math.Floor(float64(pos.Z())))
 	r32 := int32(radius)
 
+	b.mu.Lock()
+	airRIDs := make(map[uint32]bool, len(b.mineAirRuntimeIDs))
+	for id, v := range b.mineAirRuntimeIDs {
+		airRIDs[id] = v
+	}
+	b.mu.Unlock()
+
 	var matches []foundBlock
 	for x := cx - r32; x <= cx+r32; x++ {
 		for y := cy - r32; y <= cy+r32; y++ {
 			for z := cz - r32; z <= cz+r32; z++ {
 				bp := protocol.BlockPos{x, y, z}
 				rid, ok := cc.BlockAt(bp)
-				if !ok || rid == 0 {
+				if !ok || rid == 0 || airRIDs[rid] {
 					continue
 				}
 				name, ok := reg.ResolveName(rid)

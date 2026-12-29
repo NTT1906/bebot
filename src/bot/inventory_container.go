@@ -129,7 +129,7 @@ Drained:
 	sendOpenWithFace := func(f int32) {
 		cp := faceClickPosition(f)
 		b.mu.Lock()
-		curRuntimeID := b.blockRuntimeIDs[pos]
+		curRuntimeID, _ := b.blockRuntimeIDLocked(pos)
 		b.mu.Unlock()
 
 		b.markPacketSent(fmt.Sprintf("InventoryTransaction (UseItemActionClickBlock pos=%v face=%d runtimeID=%d)", pos, f, curRuntimeID))

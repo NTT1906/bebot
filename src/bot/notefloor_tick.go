@@ -58,6 +58,14 @@ func (b *Bot) tickNoteFloorPlayer() {
 		b.mu.Unlock()
 		return
 	}
+	if b.gameMode == 1 || b.gameMode == 4 {
+		b.noteFloorPlayer = nil
+		b.noteLeftQueue = nil
+		b.mu.Unlock()
+		p.closeDone()
+		b.reply("[NoteFloor] Stopped playback: switched to Creative mode (left-click destroys note blocks).")
+		return
+	}
 	if !p.started {
 		p.started = true
 		p.elapsed = 0
