@@ -14,7 +14,7 @@ import (
 )
 
 // CurrentConfigVersion defines the latest schema version of config.json / config.toml.
-const CurrentConfigVersion = 3
+const CurrentConfigVersion = 4
 
 // SkinConfig holds the bot's skin in a dedicated skin.json file.
 type SkinConfig struct {
@@ -193,13 +193,24 @@ func DropItemMode(cfg Config) string {
 	}
 }
 
+// NoteFloorConfig holds parameters for the NoteFloor player/builder.
+type NoteFloorConfig struct {
+	Mode     string `json:"mode,omitempty" toml:"mode,omitempty"`
+	Layout   string `json:"layout,omitempty" toml:"layout,omitempty"`
+	SyncTick *bool  `json:"sync_tick,omitempty" toml:"sync-tick,omitempty"`
+	Expand   *bool  `json:"expand,omitempty" toml:"expand,omitempty"`
+}
+
 // DefaultNoteFloorMode is the default notefloor mode ("mono" or "multiple").
 const DefaultNoteFloorMode = "mono"
+
+// DefaultNoteFloorLayout is the default notefloor floor layout ("v1" or "v2").
+const DefaultNoteFloorLayout = "v1"
 
 // NoteFloorMode returns the configured notefloor mode ("mono" or "multiple"),
 // defaulting to DefaultNoteFloorMode when unset or unrecognized.
 func NoteFloorMode(cfg Config) string {
-	switch strings.ToLower(strings.TrimSpace(cfg.Behaviour.NoteFloorMode)) {
+	switch strings.ToLower(strings.TrimSpace(cfg.Behaviour.NoteFloor.Mode)) {
 	case "multiple", "multi":
 		return "multiple"
 	case "mono", "":
@@ -209,13 +220,36 @@ func NoteFloorMode(cfg Config) string {
 	}
 }
 
+// NoteFloorLayout returns the configured notefloor layout ("v1" or "v2"),
+// defaulting to DefaultNoteFloorLayout when unset or unrecognized.
+func NoteFloorLayout(cfg Config) string {
+	switch strings.ToLower(strings.TrimSpace(cfg.Behaviour.NoteFloor.Layout)) {
+	case "v2", "walk", "walkable":
+		return "v2"
+	case "v1", "boxed", "default", "":
+		return DefaultNoteFloorLayout
+	default:
+		return DefaultNoteFloorLayout
+	}
+}
+
 // NoteFloorSyncTickOn returns true when NoteFloor playback is synced directly to
 // the 20 TPS moveTick loop instead of using an independent time.Timer.
 func NoteFloorSyncTickOn(cfg Config) bool {
-	if cfg.Behaviour.NoteFloorSyncTick == nil {
+	if cfg.Behaviour.NoteFloor.SyncTick == nil {
 		return false
 	}
-	return *cfg.Behaviour.NoteFloorSyncTick
+	return *cfg.Behaviour.NoteFloor.SyncTick
+}
+
+// NoteFloorExpandOn returns true when NoteFloor build prefers placing new
+// under-blocks and note blocks in empty air spots across all reachable layers
+// (while note blocks remain in inventory) instead of replacing surplus instruments.
+func NoteFloorExpandOn(cfg Config) bool {
+	if cfg.Behaviour.NoteFloor.Expand == nil {
+		return false
+	}
+	return *cfg.Behaviour.NoteFloor.Expand
 }
 
 // DebugPacketDumpConfig configures packet-level debug dumping.
@@ -263,8 +297,10 @@ type Config struct {
 		ChunkLoad              *bool             `json:"chunk_load,omitempty" toml:"chunk-load,omitempty"`
 		DropItemMode           string            `json:"drop_item_mode,omitempty" toml:"drop-item-mode,omitempty"`
 		EquipItemMode          string            `json:"equip_item_mode,omitempty" toml:"equip-item-mode,omitempty"`
+		NoteFloor              NoteFloorConfig   `json:"notefloor,omitzero" toml:"notefloor,omitzero"`
 		NoteFloorMode          string            `json:"notefloor_mode,omitempty" toml:"notefloor-mode,omitempty"`
 		NoteFloorSyncTick      *bool             `json:"notefloor_sync_tick,omitempty" toml:"notefloor-sync-tick,omitempty"`
+		NoteFloorExpand        *bool             `json:"notefloor_expand,omitempty" toml:"notefloor-expand,omitempty"`
 		Pathfinding            PathfindingConfig `json:"pathfinding" toml:"pathfinding"`
 		Mining                 MiningConfig      `json:"mining" toml:"mining"`
 		Rules                  RulesConfig       `json:"rules,omitzero" toml:"rules,omitzero"`
@@ -559,6 +595,21 @@ func migrateConfig(cfg Config, fromVer, toVer int) Config {
 		case 2:
 			// Migration from v2 to v3: top-level mining moved into behaviour.mining
 			cfg.Version = 3
+		case 3:
+			// Migration from v3 to v4: flat behaviour.notefloor_* fields moved into behaviour.notefloor
+			cfg.Version = 4
+			if cfg.Behaviour.NoteFloor.Mode == "" && cfg.Behaviour.NoteFloorMode != "" {
+				cfg.Behaviour.NoteFloor.Mode = cfg.Behaviour.NoteFloorMode
+			}
+			if cfg.Behaviour.NoteFloor.SyncTick == nil && cfg.Behaviour.NoteFloorSyncTick != nil {
+				cfg.Behaviour.NoteFloor.SyncTick = cfg.Behaviour.NoteFloorSyncTick
+			}
+			if cfg.Behaviour.NoteFloor.Expand == nil && cfg.Behaviour.NoteFloorExpand != nil {
+				cfg.Behaviour.NoteFloor.Expand = cfg.Behaviour.NoteFloorExpand
+			}
+			cfg.Behaviour.NoteFloorMode = ""
+			cfg.Behaviour.NoteFloorSyncTick = nil
+			cfg.Behaviour.NoteFloorExpand = nil
 		}
 	}
 	return cfg

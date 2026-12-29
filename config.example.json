@@ -1,6 +1,6 @@
 {
   "_comment": "Copy to config.json. Non-string fields also accept \"default\", \"def\", or \"~\" to use built-in defaults.",
-  "version": 3,
+  "version": 4,
   "superuser": "YourUsername",
   "commands_via_chat": false,
   "free_mem_after_join": true,
@@ -57,10 +57,16 @@
     "_comment_item_modes": "Inventory protocol mode for drop/dropall and auto-armor/totem: \"item_stack\" (ItemStackRequest with legacy fallback) or \"legacy\" (InventoryTransaction / hotbar useItem).",
     "drop_item_mode": "item_stack",
     "equip_item_mode": "item_stack",
-    "_comment_notefloor_mode": "Default NoteFloor instrument mode: \"mono\" (ignores instrument, tunes by pitch only) or \"multiple\" (matches block below each note block).",
-    "notefloor_mode": "mono",
-    "_comment_notefloor_sync_tick": "When true, advance NoteFloor playback directly inside the 20 TPS moveTick loop to avoid double-quantization jitter.",
-    "notefloor_sync_tick": false,
+    "notefloor": {
+      "_comment_mode": "Default NoteFloor instrument mode: \"mono\" (ignores instrument, tunes by pitch only) or \"multiple\" (matches block below each note block).",
+      "mode": "mono",
+      "_comment_layout": "NoteFloor layer layout: \"v1\" (boxed 3-gap, max reach standing still) or \"v2\" (walkable 4-gap above feet layer: e.g. Y=60, 63, 67, 70).",
+      "layout": "v1",
+      "_comment_sync_tick": "When true, advance NoteFloor playback directly inside the 20 TPS moveTick loop to avoid double-quantization jitter.",
+      "sync_tick": false,
+      "_comment_expand": "When true, prefer placing new under-blocks + note blocks in empty air spots across all reachable layers (while you have note blocks in inventory) instead of breaking surplus instruments.",
+      "expand": false
+    },
     "rules": {
       "auto_eat": false,
       "auto_respawn": false,

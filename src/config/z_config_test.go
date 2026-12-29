@@ -211,8 +211,8 @@ func TestLoadConfig_V1toV2Migration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to read migrated file: %v", err)
 	}
-	if !strings.Contains(string(data), `"version": 3`) {
-		t.Errorf("expected file on disk to be updated to version 3, got: %s", string(data))
+	if !strings.Contains(string(data), `"version": 4`) {
+		t.Errorf("expected file on disk to be updated to version 4, got: %s", string(data))
 	}
 	if strings.Contains(string(data), `"target"`) {
 		t.Errorf("expected target to be removed from disk, got: %s", string(data))
@@ -585,11 +585,52 @@ func TestLoadConfig_V2toV3MiningMigration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadConfig v2 failed: %v", err)
 	}
-	if cfg.Version != 3 {
-		t.Fatalf("expected migrated version 3, got %d", cfg.Version)
+	if cfg.Version != CurrentConfigVersion {
+		t.Fatalf("expected migrated version %d, got %d", CurrentConfigVersion, cfg.Version)
 	}
 	if cfg.Behaviour.Mining.TimeoutSec != 10 {
 		t.Fatalf("expected behaviour.mining.timeout_sec=10, got %v", cfg.Behaviour.Mining.TimeoutSec)
+	}
+}
+
+func TestLoadConfig_V3toV4NoteFloorMigration(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config_v3.json")
+	raw := `{
+  "version": 3,
+  "server": { "host": "127.0.0.1", "port": 19132 },
+  "behaviour": {
+    "notefloor_mode": "multiple",
+    "notefloor_sync_tick": true,
+    "notefloor_expand": true
+  }
+}`
+	if err := os.WriteFile(cfgPath, []byte(raw), 0644); err != nil {
+		t.Fatalf("write v3 config: %v", err)
+	}
+	cfg, err := LoadConfig(cfgPath)
+	if err != nil {
+		t.Fatalf("LoadConfig v3 failed: %v", err)
+	}
+	if cfg.Version != 4 {
+		t.Fatalf("expected migrated version 4, got %d", cfg.Version)
+	}
+	if NoteFloorMode(cfg) != "multiple" || !NoteFloorSyncTickOn(cfg) || !NoteFloorExpandOn(cfg) {
+		t.Fatalf("unexpected migrated notefloor config: %+v", cfg.Behaviour.NoteFloor)
+	}
+	if NoteFloorLayout(cfg) != "v1" {
+		t.Fatalf("expected default layout v1, got %q", NoteFloorLayout(cfg))
+	}
+	data, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatalf("read migrated v4 config: %v", err)
+	}
+	s := string(data)
+	if strings.Contains(s, "notefloor_mode") || strings.Contains(s, "notefloor_sync_tick") || strings.Contains(s, "notefloor_expand") {
+		t.Fatalf("expected legacy flat notefloor_* keys to be removed, got:\n%s", s)
+	}
+	if !strings.Contains(s, `"notefloor"`) {
+		t.Fatalf("expected grouped behaviour.notefloor section, got:\n%s", s)
 	}
 }
 
