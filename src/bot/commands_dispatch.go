@@ -4,9 +4,12 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-gl/mathgl/mgl32"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
@@ -286,7 +289,7 @@ func (b *Bot) dispatchBotCommand(cmdName string, p []string) {
 		b.cageCmd(p[1:])
 	case "note", "noteblock":
 		b.noteCmd(p[1:])
-	case "notefloor":
+	case "notefloor", "nf":
 		b.noteFloorCmd(p[1:])
 	case "break", "breakat", "breakcoord", "mine", "mineat", "minearea", "minespace", "breakarea", "breakspace", "mineloop", "minefarm", "minetimeout":
 		if len(p) >= 2 && strings.EqualFold(p[1], "air") {
@@ -622,6 +625,73 @@ func (b *Bot) dispatchBotCommand(cmdName string, p []string) {
 		}
 		feetMap := formatFeetDebugMap(wv, feetPos, target)
 		b.reply(feetMap)
+	case "mapdump":
+		r := int32(6)
+		if len(p) > 1 {
+			if parsed, err := strconv.Atoi(p[1]); err == nil && parsed > 0 {
+				if parsed > 12 {
+					parsed = 12
+				}
+				r = int32(parsed)
+			}
+		}
+		b.mu.Lock()
+		botPos := b.pos
+		b.mu.Unlock()
+		feetPos := vec3ToBlockPos(botPos)
+		cx, cy, cz := feetPos.X(), feetPos.Y(), feetPos.Z()
+
+		var sb strings.Builder
+		fmt.Fprintf(&sb, "Map dump center=(%d, %d, %d) range=-%d..+%d\n", cx, cy, cz, r, r)
+		sb.WriteString("Legend: . = air, N = noteblock, x = solid, ? = unknown, = = bot center\n\n")
+		var summary []string
+		for dy := -r; dy <= r; dy++ {
+			y := cy + dy
+			nbCount, solidCount := 0, 0
+			var layerBuf strings.Builder
+			for dz := -r; dz <= r; dz++ {
+				z := cz + dz
+				for dx := -r; dx <= r; dx++ {
+					x := cx + dx
+					pos := protocol.BlockPos{x, y, z}
+					name, known := b.blockNameAt(pos)
+					ch := '?'
+					if !known {
+						ch = '?'
+					} else if name == "" || strings.HasSuffix(strings.ToLower(name), "air") {
+						ch = '.'
+					} else if name == "noteblock" || name == "note_block" {
+						ch = 'N'
+						nbCount++
+					} else {
+						ch = 'x'
+						solidCount++
+					}
+					if dx == 0 && dz == 0 && dy == 0 {
+						ch = '='
+					}
+					layerBuf.WriteRune(ch)
+				}
+				layerBuf.WriteByte('\n')
+			}
+			fmt.Fprintf(&sb, "=== Y=%d (noteblocks=%d, solid=%d) ===\n", y, nbCount, solidCount)
+			sb.WriteString(layerBuf.String())
+			sb.WriteByte('\n')
+			if nbCount > 0 || solidCount > 0 {
+				summary = append(summary, fmt.Sprintf("Y=%d:%dN/%dx", y, nbCount, solidCount))
+			}
+		}
+		_ = os.MkdirAll("logs", 0755)
+		outPath := filepath.Join("logs", fmt.Sprintf("mapdump-%s.txt", time.Now().Format("2006-01-02_15-04-05")))
+		if err := os.WriteFile(outPath, []byte(sb.String()), 0644); err != nil {
+			b.reply(fmt.Sprintf("[MapDump] Failed to save %s: %v", outPath, err))
+			return
+		}
+		if len(summary) == 0 {
+			b.reply(fmt.Sprintf("[MapDump] Saved %s (all air).", outPath))
+		} else {
+			b.reply(fmt.Sprintf("[MapDump] Saved %s (%s).", outPath, strings.Join(summary, ", ")))
+		}
 	case "move":
 		if len(p) < 4 {
 			b.reply("Usage: move <x> <y> <z>")

@@ -569,13 +569,15 @@ Example:
 
 	"notefloor": `§6=== Help: notefloor ===§r
 Description: Scans a floor of Note Blocks, analyses instruments, auto-tunes (mono or multiple instruments), and plays .nbs or .json songs.
+Aliases: nf
 Syntax:
   notefloor scan [radius] - scan nearby Note Blocks within reach
   notefloor set <x1 y1 z1> <x2 y2 z2> - register Note Blocks in a box
   notefloor mode <mono|multiple> - set default mode (mono ignores instrument; multiple matches block below)
+  notefloor layout <v1|v2> - v1: boxed 3-gap (max reach), v2: walkable 4-gap (60, 63, 67, 70)
   notefloor list [dir] - list .nbs/.json songs in a directory (default: song) with numbers
   notefloor analyse <path | dir num> [scan] - list all instruments, required under-blocks, and pitches (with optional nearby floor scan)
-  notefloor build <path | dir num | inst count> - build/convert nearby note blocks by breaking & placing blocks from inventory
+  notefloor build <path | dir num | inst count | test [inst] | clean> - build/convert/clean nearby note blocks from inventory
   notefloor tune <path | dir num> [mono|multiple] [unsafe] - tune floor blocks to song
   notefloor play <path | dir num> [mono|multiple] [unsafe] [tps] [loop] - auto-tune if needed and play song (optional TPS speed & loop)
   notefloor queue <add|list|play|next|remove|clear> - manage & play a song playlist back-to-back
@@ -609,6 +611,7 @@ var aliasMapping = map[string]string{
 	"unsleep":         "wakeup",
 	"slot":            "hotbar",
 	"noteblock":       "note",
+	"nf":              "notefloor",
 	"loopdrop":        "droploop",
 	"stopdrop":        "stopdroploop",
 	"stoploopdrop":    "stopdroploop",

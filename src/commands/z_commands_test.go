@@ -50,6 +50,12 @@ func TestDefaultRegistryDispatch(t *testing.T) {
 	if len(stub.replies) == 0 || !strings.Contains(stub.replies[0], "Help: notefloor") {
 		t.Fatalf("unexpected help reply: %v", stub.replies)
 	}
+	if !DefaultRegistry.Dispatch(stub, "help", []string{"nf"}) {
+		t.Fatalf("expected help nf alias to dispatch")
+	}
+	if len(stub.replies) < 2 || !strings.Contains(stub.replies[1], "Help: notefloor") {
+		t.Fatalf("unexpected help nf reply: %v", stub.replies)
+	}
 
 	if !DefaultRegistry.Dispatch(stub, "palette", []string{"status"}) {
 		t.Fatalf("expected palette command to dispatch")
