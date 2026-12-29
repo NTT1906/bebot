@@ -6,6 +6,7 @@
 token_cache.json
 xsts_cache.json
 config.json
+bot.json
 skin.json
 waypoints.json
 offline_uuid.json

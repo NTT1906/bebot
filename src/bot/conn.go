@@ -25,6 +25,7 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
+	"golang.org/x/oauth2"
 )
 
 // pingServer pings the given Bedrock address via NetherNet (HTTPS / HTTP)
@@ -115,24 +116,34 @@ DiscoveryLoop:
 	log.Printf("bebot: found local world %q by %s (version %s, protocol %d, players %d/%d)\n",
 		serverData.LevelName, serverData.ServerName, serverData.Version, serverData.Protocol, serverData.PlayerCount, serverData.MaxPlayerCount)
 
-	botUUID := b.offlineUUID
-	if botUUID == uuid.Nil {
-		botUUID = bauth.LoadOrGenerateOfflineUUID(b.offlineUUIDPath, b.botName, false)
-		b.offlineUUID = botUUID
-	}
-	b.selfUUID = botUUID
-	name := b.botName
-	if name == "" {
-		name = "Bebot"
-	}
-
 	clientData := login.ClientData{
 		DeviceOS: protocol.DeviceWin32, DeviceModel: "Windows", DeviceID: login.DeviceIDFormatLowerHexString.Generate(),
 		LanguageCode: "en_US", GameVersion: serverData.Version, CurrentInputMode: packet.InputModeMouse,
 		DefaultInputMode: packet.InputModeMouse, UIProfile: 0, MaxViewDistance: 16, MemoryTier: 3,
 		PlatformType: 2, GraphicsMode: 1, TrustedSkin: true, CompatibleWithClientSideChunkGen: true,
-		SelfSignedID: botUUID.String(), ArmSize: "slim", SkinID: "Standard_Alex",
+		ArmSize: "slim", SkinID: "Standard_Alex",
 		Nonce: serverData.Nonce,
+	}
+	var identityData login.IdentityData
+	var tokenSource oauth2.TokenSource
+	if b.offline || b.source == nil {
+		botUUID := b.offlineUUID
+		if botUUID == uuid.Nil {
+			botUUID = bauth.LoadOrGenerateOfflineUUID(b.offlineUUIDPath, b.botName, false)
+			b.offlineUUID = botUUID
+		}
+		b.selfUUID = botUUID
+		name := b.botName
+		if name == "" {
+			name = "Bebot"
+		}
+		clientData.SelfSignedID = botUUID.String()
+		identityData = login.IdentityData{
+			DisplayName: name,
+			Identity:    botUUID.String(),
+		}
+	} else {
+		tokenSource = b.source
 	}
 	if skin, err := bskin.LoadSkinFromConfig(b.cfg.Skin); err != nil {
 		log.Println("bebot: skin disabled:", err)
@@ -141,12 +152,10 @@ DiscoveryLoop:
 	}
 
 	dialer := minecraft.Dialer{
-		ErrorLog: logger,
-		ClientData: clientData,
-		IdentityData: login.IdentityData{
-			DisplayName: name,
-			Identity:    botUUID.String(),
-		},
+		ErrorLog:                   logger,
+		TokenSource:                tokenSource,
+		ClientData:                 clientData,
+		IdentityData:               identityData,
 		Protocol:                   netproto.NewServerProtocol(serverData.Protocol, serverData.Version),
 		DisconnectOnUnknownPackets: false,
 		DisconnectOnInvalidPackets: false,
@@ -168,7 +177,13 @@ DiscoveryLoop:
 
 	dialCtx, cancelDial := context.WithTimeout(ctx, 30*time.Second)
 	defer cancelDial()
+	if !b.offline && b.source != nil && b.xblCache != nil {
+		dialCtx = mauth.WithXBLTokenCache(dialCtx, b.xblCache)
+	}
 	c, err := dialer.DialContextNetwork(dialCtx, network, strconv.FormatUint(networkID, 10))
+	if !b.offline && b.source != nil && b.xblCache != nil {
+		bauth.SaveXBLCache(b.xstsCachePath, b.xblCache)
+	}
 	if err != nil {
 		return fmt.Errorf("dial local: %s", ExplainError(err))
 	}

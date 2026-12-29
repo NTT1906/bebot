@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"math"
 	"net"
@@ -243,6 +244,8 @@ type Bot struct {
 	configPath                   string
 	savedCfg                     config.Config
 	skinPath                     string
+	waypointsPath                string
+	botLogger                    *log.Logger
 	reconnectDelay               time.Duration
 	xblCache                     *mauth.XBLTokenCache
 	xstsCachePath                string
@@ -475,6 +478,7 @@ type Options struct {
 	Config           config.Config
 	ConfigPath       string
 	SkinPath         string
+	WaypointsPath    string
 	Source           oauth2.TokenSource
 	XBLCache         *mauth.XBLTokenCache
 	XSTSCachePath    string
@@ -485,6 +489,8 @@ type Options struct {
 	Local            bool
 	Debug            bool
 	BlockPalettePath string
+	BlockRegistry    *BlockRegistry
+	LogWriter        io.Writer
 }
 
 var tracePackets bool
@@ -516,6 +522,18 @@ func New(opts Options) *Bot {
 	if offlineUUIDFile == "" {
 		offlineUUIDFile = bauth.OfflineUUIDFile
 	}
+	waypointsFile := opts.WaypointsPath
+	if waypointsFile == "" {
+		waypointsFile = waypoint.DefaultWaypointsFile
+	}
+	reg := opts.BlockRegistry
+	if reg == nil {
+		reg = NewBlockRegistry()
+	}
+	var botLogger *log.Logger
+	if opts.LogWriter != nil {
+		botLogger = log.New(opts.LogWriter, "", log.Ltime)
+	}
 
 	b := &Bot{
 		cfg:                       opts.Config,
@@ -528,7 +546,9 @@ func New(opts Options) *Bot {
 		players:                   make(map[string]player),
 		entities:                  make(map[int64]string),
 		mode:                      modeIdle,
-		waypoints:                 waypoint.LoadWaypoints(waypoint.DefaultWaypointsFile),
+		waypoints:                 waypoint.LoadWaypoints(waypointsFile),
+		waypointsPath:             waypointsFile,
+		botLogger:                 botLogger,
 		emotes:                    loadEmotes(DefaultEmotesFile),
 		configPath:                opts.ConfigPath,
 		savedCfg:                  opts.Config,
@@ -549,7 +569,7 @@ func New(opts Options) *Bot {
 		containerRuntimeIDUpdated: make(chan uint32, 1),
 		stackPending:              make(map[int32]chan uint8),
 		chunkCache:                NewChunkCache(),
-		blockRegistry:             NewBlockRegistry(),
+		blockRegistry:             reg,
 		blockPalettePath:          palettePath,
 	}
 	b.pathPlanner = pathfind.NewPlanner()

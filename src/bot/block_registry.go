@@ -20,6 +20,7 @@ import (
 // and their Bedrock network runtime IDs.
 type BlockRegistry struct {
 	mu           sync.RWMutex
+	initMu       sync.Mutex
 	useHashes    bool
 	loaded       bool
 	actualAirRID uint32
@@ -151,7 +152,11 @@ func (r *BlockRegistry) Count() int {
 
 // InitFromGameData initializes standard vanilla and custom block entries.
 func (r *BlockRegistry) InitFromGameData(useHashes bool, customBlocks []protocol.BlockEntry, customPaths ...string) {
+	r.initMu.Lock()
+	defer r.initMu.Unlock()
+
 	r.mu.Lock()
+	alreadyPopulated := r.loaded && r.useHashes == useHashes && len(r.namesByRID) > 1000
 	r.useHashes = useHashes
 	if useHashes {
 		r.actualAirRID = HashBlockState("minecraft:air", nil)
@@ -179,6 +184,10 @@ func (r *BlockRegistry) InitFromGameData(useHashes bool, customBlocks []protocol
 		for i, cb := range customBlocks {
 			r.Register(uint32(i+1), cb.Name)
 		}
+	}
+
+	if alreadyPopulated {
+		return
 	}
 
 	// 1. First priority: Check custom paths (from --block-palette CLI flag or config file)

@@ -167,9 +167,13 @@ func (b *Bot) saveWaypoints() {
 	for k, v := range b.waypoints {
 		wps[k] = v
 	}
+	wpPath := b.waypointsPath
 	b.mu.Unlock()
+	if wpPath == "" {
+		wpPath = waypoint.DefaultWaypointsFile
+	}
 
-	if err := waypoint.SaveWaypoints(waypoint.DefaultWaypointsFile, wps); err != nil {
+	if err := waypoint.SaveWaypoints(wpPath, wps); err != nil {
 		log.Println("bebot: failed to save waypoints:", err)
 	}
 }

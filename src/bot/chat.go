@@ -702,7 +702,11 @@ func (b *Bot) reply(message string) {
 		lines = append(lines, splitReplyLine(line, 240)...)
 	}
 	for i, line := range lines {
-		log.Println("bebot:", line)
+		if b.botLogger != nil {
+			b.botLogger.Println(line)
+		} else {
+			log.Println("bebot:", line)
+		}
 
 		b.mu.Lock()
 		target := b.whisperTarget
